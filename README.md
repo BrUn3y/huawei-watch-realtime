@@ -21,7 +21,9 @@ server/            Servidor Node (única dependencia: ws)
   server.js        Estáticos + relay WebSocket + GET /health
   package.json     npm start · npm run simulate
 public/
-  dashboard.html   BPM en vivo, gráfica de sesión, zonas, min/máx/promedio
+  dashboard.html   Dashboard neón pantalla completa: BPM animado con latido,
+                   gráfica con glow y degradado por zonas, gauge %FCmáx,
+                   sparkline, tendencia y tarjetas de métricas calculadas
   bridge.html      Puente Web Bluetooth: reloj (0x180D/0x2A37) -> WebSocket
 android-bridge/    App Android puente: mismo BLE->WebSocket con la pantalla
                    apagada (servicio en primer plano); APK por GitHub Actions
@@ -67,10 +69,42 @@ en el MVP. Para usarlo entrenando, despliega `server/` en cualquier host Node
 con HTTPS (Render, Railway, VPS…; escucha en `process.env.PORT`), abre
 `/bridge` en Chrome Android junto al reloj y el dashboard donde quieras verlo.
 
+### Métricas calculadas
+
+Del stream de BPM (~1 muestra/s) el dashboard y la app Android calculan lo
+mismo, con el mismo motor (`MetricsEngine` en `public/dashboard.html`,
+`Metrics.kt` en la app). La sesión arranca con la primera muestra (en la
+app, al pulsar Iniciar; en el dashboard incluye el historial recibido).
+Los intervalos entre muestras se integran con tope de 10 s: un hueco de
+señal no cuenta como esfuerzo. Edad, peso, sexo, FC en reposo y FC máxima
+se configuran en cada superficie (localStorage / SharedPreferences, con
+defaults 35 años, 75 kg, hombre, 60 y 190 bpm); si falta un dato, las
+métricas que lo necesitan muestran «—».
+
+| Métrica | Cómo se calcula |
+|---|---|
+| Duración, promedio, mín, máx | Directo de las muestras de la sesión |
+| % FCmáx y zona actual | BPM / FCmáx; zonas Z1–Z5 desde 0/60/70/80/90 % de FCmáx, con tiempo en cada zona |
+| % reserva cardíaca | Karvonen: (FC − reposo) / (máxima − reposo) |
+| TRIMP Edwards | Σ minutos en zona × peso de zona (1–5) |
+| TRIMP Banister | Σ por muestra: minutos × %reserva × 0.64·e^(1.92·%reserva) en hombres, 0.86·e^(1.67·%reserva) en mujeres (%reserva recortado a 0–1) |
+| Calorías (Keytel et al.) | kJ/min = −55.0969 + 0.6309·FC + 0.1988·peso + 0.2017·edad (hombres); −20.4022 + 0.4472·FC − 0.1263·peso + 0.074·edad (mujeres); ÷ 4.184 → kcal/min, integrado por muestra y nunca negativo |
+| Deriva cardíaca | FC promedio de la segunda mitad vs la primera, en %; solo con sesiones > 10 min, antes «—» |
+| Recuperación 60 s (HRR60) | Automática: pico sostenido ≥ 10 s (y ≥ reposo + 40) seguido de una caída ≥ 15 bpm; se registra pico − FC a los 60 s del fin de la meseta, con su hora. Si la FC vuelve a subir antes, se cancela (intervalos no cuentan) |
+| FC reposo de sesión | Percentil 5 de las muestras; informativo, no sustituye medirla al despertar |
+
+Límites honestos: son estimaciones de fórmulas poblacionales, no mediciones.
+Keytel funciona razonablemente en cardio constante y peor en fuerza/CrossFit;
+la deriva solo significa algo a esfuerzo constante (sin pace/potencia no se
+puede separar fatiga de simplemente ir más rápido); el HRR60 depende de que
+la caída sea real y sin seguir moviéndote fuerte. Sin intervalos RR no hay
+HRV, y SpO2/pace/distancia no salen por BLE (ver investigación).
+
 ### Limitaciones conocidas
 
-- Por BLE solo sale **BPM** (y RR si el reloj los emite): sin pace, distancia,
-  calorías ni SpO2. Eso sería la fase Health Kit Extended — ver la
+- Por BLE solo sale **BPM** (y RR si el reloj los emite): sin pace, distancia
+  ni SpO2; las calorías mostradas son estimación calculada (Keytel), no dato
+  del reloj. Pace/distancia/SpO2 sería la fase Health Kit Extended — ver la
   investigación.
 - Web Bluetooth: solo Chrome/Edge en Android/escritorio, con HTTPS o
   localhost y la pestaña del puente viva. Nada en iOS. Para entrenar con el

@@ -65,6 +65,10 @@ class BridgeService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
 
+    // Métricas de sesión calculadas del stream de BPM (ver Metrics.kt).
+    private val metrics = MetricsEngine(Profile.DEFAULT)
+    private var appliedProfileVersion = -1
+
     @Volatile private var running = false
     private var serverUrl: String? = null
 
@@ -133,6 +137,12 @@ class BridgeService : Service() {
             running = true
             BridgeState.running = true
             BridgeState.sentCount = 0
+            // Sesión de métricas nueva desde que se pulsa Iniciar.
+            val profile = ProfilePrefs.load(this)
+            BridgeState.profile = profile
+            appliedProfileVersion = BridgeState.profileVersion
+            metrics.reset(profile)
+            BridgeState.metrics = null
             serverUrl = newUrl
             startScan()
             connectWebSocket()
@@ -347,6 +357,13 @@ class BridgeService : Service() {
     private fun onHrValue(value: ByteArray) {
         val sample = HrParser.parse(value) ?: return
         BridgeState.bpm = sample.bpm
+        // Si Bruney editó su perfil con el servicio vivo, recalcular.
+        if (BridgeState.profileVersion != appliedProfileVersion) {
+            appliedProfileVersion = BridgeState.profileVersion
+            metrics.setProfile(BridgeState.profile)
+        }
+        metrics.add(sample.bpm, System.currentTimeMillis())
+        BridgeState.metrics = metrics.snapshot()
         sendSample(sample)
         publishState()
     }

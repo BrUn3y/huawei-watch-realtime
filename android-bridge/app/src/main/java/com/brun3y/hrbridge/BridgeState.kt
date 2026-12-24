@@ -13,6 +13,17 @@ object BridgeState {
     @Volatile var status: String = "Detenido"
     @Volatile var sentCount: Int = 0
 
+    /** Métricas de la sesión (snapshot inmutable, se renueva por muestra). */
+    @Volatile var metrics: MetricsSnapshot? = null
+
+    /**
+     * Perfil personal vigente. MainActivity lo actualiza al editar los
+     * ajustes y sube [profileVersion]; el servicio lo detecta en la
+     * siguiente muestra y recalcula las métricas con el perfil nuevo.
+     */
+    @Volatile var profile: Profile = Profile.DEFAULT
+    @Volatile var profileVersion: Int = 0
+
     /** Lo invoca el servicio tras cada cambio; la UI decide el hilo. */
     @Volatile var listener: (() -> Unit)? = null
 
@@ -25,6 +36,7 @@ object BridgeState {
         bpm = null
         status = "Detenido"
         sentCount = 0
+        // metrics se conserva: al detener queda el resumen de la sesión.
         notifyChanged()
     }
 }

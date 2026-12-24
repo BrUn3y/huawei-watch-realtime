@@ -69,6 +69,17 @@ La URL queda guardada. Si el reloj se aleja o el servidor se cae, ambos lados
 reconectan solos con espera creciente (1 s → 30 s). El contador de la UI dice
 cuántas muestras se han enviado en la sesión.
 
+La misma pantalla muestra las **métricas de la sesión** calculadas del
+stream de BPM (duración, % FCmáx y % reserva, zona y tiempo por zona,
+promedio/mín/máx, TRIMP Edwards y Banister, calorías Keytel y kcal/min,
+deriva cardíaca, recuperación a 60 s y FC reposo de sesión), idénticas a
+las del dashboard. Abajo están los **ajustes personales** (edad, peso,
+sexo, FC reposo y máxima; defaults 35 años, 75 kg, hombre, 60 y 190 bpm)
+que alimentan calorías, TRIMP y % de reserva: quedan guardados, y si
+editas algo con el puente corriendo, las métricas se recalculan al
+momento. Fórmulas y límites en el
+[README raíz](../README.md#métricas-calculadas).
+
 ## Permisos y por qué
 
 | Permiso | Para qué |
@@ -89,8 +100,10 @@ callbacks BLE y mantener el socket con la pantalla apagada.
 - **La transmisión del reloj debe estar activa.** Si sales de esa pantalla o
   terminas el ejercicio, el reloj deja de anunciar `0x180D` y la app se queda
   en «Buscando reloj…» hasta que la reactives.
-- **Solo BPM.** Por BLE no salen pace, distancia, calorías ni SpO2 (ver
-  [`../research.md`](../research.md)); eso sería la fase Health Kit Extended.
+- **Solo BPM.** Por BLE no salen pace, distancia ni SpO2 (ver
+  [`../research.md`](../research.md)); eso sería la fase Health Kit
+  Extended. Las calorías que muestra la app son una estimación calculada
+  del BPM (Keytel), no un dato del reloj.
 - **El fabricante puede matar el servicio** en sesiones largas (ahorro de
   batería agresivo, sobre todo en algunos Android chinos). Mitigación: pulsa
   **Permitir ejecución en segundo plano** en la app y, si tu celular tiene

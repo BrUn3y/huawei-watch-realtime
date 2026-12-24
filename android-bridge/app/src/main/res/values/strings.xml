@@ -12,4 +12,16 @@
     <string name="hint_instructions">Activa en el reloj «Transmisiones de datos de frecuencia cardíaca», pulsa Iniciar y bloquea el celular: el puente sigue leyendo el reloj y subiendo tu FC con la pantalla apagada.</string>
     <string name="notif_channel_name">Puente de frecuencia cardíaca</string>
     <string name="notif_title">Puente FC — GT 6 Pro</string>
+
+    <string name="metrics_title">Métricas de la sesión</string>
+    <string name="settings_title">Ajustes personales</string>
+    <string name="hint_age">Edad (años)</string>
+    <string name="hint_weight">Peso (kg)</string>
+    <string name="hint_rest_hr">FC reposo (bpm)</string>
+    <string name="hint_max_hr">FC máxima (bpm)</string>
+    <string name="settings_note">Edad, peso y sexo alimentan las calorías (Keytel) y el TRIMP de Banister; FC reposo y máxima, el % de reserva y las zonas. Si dejas un campo vacío, las métricas que lo necesitan muestran «—».</string>
+    <string-array name="sex_options">
+        <item>Hombre</item>
+        <item>Mujer</item>
+    </string-array>
 </resources>

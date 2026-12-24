@@ -6,54 +6,167 @@
 <title>FC en vivo — Huawei Watch GT 6 Pro</title>
 <style>
   :root {
-    --bg: #0b0e13; --panel: #151a22; --text: #f2f5f9; --muted: #8b96a5;
+    --bg: #000; --panel: #0a0d12; --panel-edge: #1b2330;
+    --text: #f2f5f9; --muted: #8b96a5;
     --z1: #7d8aa0; --z2: #3fa7ff; --z3: #35d07f; --z4: #ffb02e; --z5: #ff4747;
+    --zone-color: #35d07f; /* lo actualiza JS con transición suave */
   }
   * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
   body {
     background: var(--bg); color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    min-height: 100vh; padding: 16px; display: flex; flex-direction: column; gap: 14px;
+    padding: 12px; display: flex; flex-direction: column; gap: 12px;
+    background-image: radial-gradient(ellipse 80% 55% at 50% -10%,
+      color-mix(in srgb, var(--zone-color) 14%, transparent), transparent 70%);
+  }
+  @media (min-width: 1024px) {
+    body { height: 100dvh; overflow: hidden; }
   }
   header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   header h1 { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
   .badge {
     font-size: .8rem; font-weight: 700; padding: 4px 12px; border-radius: 999px;
-    background: var(--panel); color: var(--muted); border: 1px solid #26303e;
+    background: var(--panel); color: var(--muted); border: 1px solid var(--panel-edge);
   }
-  .badge.live { color: #0b0e13; background: var(--z3); border-color: var(--z3); }
-  .badge.stale { color: #0b0e13; background: var(--z4); border-color: var(--z4); }
-  .badge.sim { color: #0b0e13; background: #c792ea; border-color: #c792ea; }
+  .badge.live { color: #000; background: var(--z3); border-color: var(--z3);
+    box-shadow: 0 0 14px color-mix(in srgb, var(--z3) 70%, transparent); }
+  .badge.stale { color: #000; background: var(--z4); border-color: var(--z4); }
+  .badge.sim { color: #000; background: #c792ea; border-color: #c792ea; }
   .spacer { flex: 1; }
-  label.maxhr { color: var(--muted); font-size: .85rem; }
-  label.maxhr input {
-    width: 64px; background: var(--panel); color: var(--text);
-    border: 1px solid #26303e; border-radius: 8px; padding: 4px 8px; font-size: .9rem;
+  .settings-btn {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--panel-edge);
+    border-radius: 999px; padding: 5px 14px; font-size: .85rem; cursor: pointer;
   }
-  .main { display: grid; grid-template-columns: minmax(260px, 420px) 1fr; gap: 14px; flex: 1; }
-  @media (max-width: 760px) { .main { grid-template-columns: 1fr; } }
-  .panel { background: var(--panel); border-radius: 16px; padding: 18px; }
-  .bpm-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
-  .heart { font-size: 2rem; line-height: 1; color: var(--z5); }
-  .heart.beat { animation: beat .5s ease; }
-  @keyframes beat { 30% { transform: scale(1.35); } }
-  .bpm { font-size: clamp(6rem, 22vw, 11rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
-  .bpm-unit { color: var(--muted); font-size: 1.1rem; letter-spacing: .2em; }
-  .zone { margin-top: 10px; font-size: 1.4rem; font-weight: 800; padding: 6px 22px; border-radius: 999px; background: #26303e; }
-  .elapsed { margin-top: 10px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 1.05rem; }
-  .chart-wrap { display: flex; flex-direction: column; }
-  .chart-wrap h2 { font-size: .9rem; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
-  canvas { width: 100%; flex: 1; min-height: 220px; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px; }
-  .stat { text-align: center; }
-  .stat .v { font-size: 2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .stat .k { color: var(--muted); font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; }
-  .zones { display: flex; flex-direction: column; gap: 6px; }
-  .zrow { display: grid; grid-template-columns: 92px 1fr 64px; align-items: center; gap: 10px; font-size: .9rem; }
-  .zbar { height: 14px; background: #0e1219; border-radius: 7px; overflow: hidden; }
-  .zfill { height: 100%; width: 0%; transition: width .6s ease; }
-  .ztime { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-  footer { color: var(--muted); font-size: .8rem; text-align: center; }
+  .settings-btn:hover { color: var(--text); border-color: var(--zone-color); }
+
+  /* Layout principal: tarjetas alrededor de la gráfica */
+  .layout {
+    flex: 1; min-height: 0; display: grid; gap: 12px;
+    grid-template-columns: 330px 1fr 308px;
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: "bpm chart cards" "zones zones zones";
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 16px; padding: 16px; min-height: 0;
+    animation: rise .7s cubic-bezier(.2,.8,.25,1) both;
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(16px); }
+    to   { opacity: 1; transform: none; }
+  }
+  .bpm-panel { grid-area: bpm; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 4px; overflow: hidden; }
+  .chart-panel { grid-area: chart; display: flex; flex-direction: column; animation-delay: .08s; }
+  .cards { grid-area: cards; display: grid; grid-template-columns: 1fr 1fr;
+    gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+  .cards::-webkit-scrollbar { display: none; }
+  .zones-panel { grid-area: zones; animation-delay: .16s; padding: 12px 16px; }
+
+  @media (max-width: 1023px) {
+    .layout { grid-template-columns: 1fr; grid-template-rows: none;
+      grid-template-areas: "bpm" "chart" "cards" "zones"; }
+    .chart-panel { height: 42vh; }
+    .cards { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); overflow: visible; }
+  }
+
+  /* BPM gigante + latido */
+  .heart { font-size: 2rem; line-height: 1; color: var(--zone-color);
+    filter: drop-shadow(0 0 10px var(--zone-color)); will-change: transform; }
+  .bpm {
+    font-size: clamp(5.5rem, 13vw, 10rem); font-weight: 800; line-height: 1;
+    font-variant-numeric: tabular-nums; color: var(--zone-color);
+    text-shadow: 0 0 26px color-mix(in srgb, var(--zone-color) 75%, transparent),
+                 0 0 70px color-mix(in srgb, var(--zone-color) 40%, transparent);
+    will-change: transform;
+  }
+  .bpm-unit { color: var(--muted); font-size: 1rem; letter-spacing: .35em; }
+  .zone {
+    margin-top: 8px; font-size: 1.25rem; font-weight: 800; padding: 5px 20px;
+    border-radius: 999px; background: var(--zone-color); color: #000;
+    box-shadow: 0 0 20px color-mix(in srgb, var(--zone-color) 65%, transparent);
+  }
+  .trend { margin-top: 8px; font-size: 1rem; font-weight: 700;
+    font-variant-numeric: tabular-nums; color: var(--muted); min-height: 1.2em; }
+  .trend.up { color: var(--z5); } .trend.down { color: var(--z3); }
+  .elapsed { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 1rem; }
+
+  /* Gauge circular %FCmáx */
+  .gauge-wrap { position: relative; width: 148px; height: 148px; margin-top: 10px; }
+  .gauge-wrap svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .gauge-track { fill: none; stroke: #161d28; stroke-width: 11; }
+  .gauge-arc {
+    fill: none; stroke: var(--zone-color); stroke-width: 11; stroke-linecap: round;
+    filter: drop-shadow(0 0 7px var(--zone-color));
+  }
+  .gauge-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0;
+  }
+  .gauge-pct { font-size: 1.9rem; font-weight: 800; font-variant-numeric: tabular-nums;
+    color: var(--zone-color); text-shadow: 0 0 16px color-mix(in srgb, var(--zone-color) 70%, transparent); }
+  .gauge-label { color: var(--muted); font-size: .68rem; letter-spacing: .18em; }
+
+  /* Gráfica principal + sparkline */
+  .chart-panel h2 { font-size: .88rem; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
+  #chart { width: 100%; flex: 1; min-height: 180px; }
+  .spark-label { color: var(--muted); font-size: .7rem; letter-spacing: .14em; margin-top: 8px; }
+  #spark { width: 100%; height: 44px; }
+
+  /* Tarjetas de métricas */
+  .stat {
+    background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px;
+    padding: 12px 10px; text-align: center; align-self: start;
+    animation: rise .7s cubic-bezier(.2,.8,.25,1) both;
+  }
+  .stat .v { font-size: 1.55rem; font-weight: 800; font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 14px rgba(255,255,255,.14); white-space: nowrap; }
+  .stat .k { color: var(--muted); font-size: .68rem; letter-spacing: .1em;
+    text-transform: uppercase; margin-top: 3px; }
+  .stat.hot .v { color: var(--zone-color);
+    text-shadow: 0 0 16px color-mix(in srgb, var(--zone-color) 65%, transparent); }
+
+  /* Barras de tiempo en zona */
+  .zones { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+  @media (max-width: 700px) { .zones { grid-template-columns: 1fr; gap: 7px; } }
+  .zrow { display: flex; flex-direction: column; gap: 5px; font-size: .85rem; }
+  .zhead { display: flex; justify-content: space-between; align-items: baseline; }
+  .zname { font-weight: 700; }
+  .ztime { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .zbar { height: 12px; background: #0e1219; border-radius: 6px; overflow: hidden; }
+  .zfill { height: 100%; width: 0%; border-radius: 6px;
+    transition: width .8s cubic-bezier(.2,.8,.25,1); }
+
+  /* Ajustes: panel flotante colapsable */
+  .settings-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.66); z-index: 20;
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .settings-overlay[hidden] { display: none; }
+  .settings-card {
+    background: #0a0d12; border: 1px solid var(--panel-edge); border-radius: 18px;
+    padding: 22px; width: min(520px, 100%);
+    box-shadow: 0 0 44px color-mix(in srgb, var(--zone-color) 26%, transparent);
+    animation: rise .35s cubic-bezier(.2,.8,.25,1) both;
+  }
+  .settings-card h2 { font-size: 1.05rem; margin-bottom: 14px; }
+  .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+  .settings label { color: var(--muted); font-size: .82rem; display: flex; flex-direction: column; gap: 5px; }
+  .settings input, .settings select {
+    background: #000; color: var(--text); border: 1px solid var(--panel-edge);
+    border-radius: 8px; padding: 8px 10px; font-size: .95rem; width: 100%;
+  }
+  .settings input:focus, .settings select:focus {
+    outline: none; border-color: var(--zone-color);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--zone-color) 45%, transparent);
+  }
+  .settings-note { color: var(--muted); font-size: .8rem; margin-top: 12px; }
+  .settings-close {
+    margin-top: 16px; width: 100%; padding: 10px; border-radius: 10px; cursor: pointer;
+    background: var(--zone-color); color: #000; border: none; font-weight: 800; font-size: .95rem;
+  }
+  footer { color: var(--muted); font-size: .78rem; text-align: center; }
   footer a { color: var(--z2); }
 </style>
 </head>
@@ -63,199 +176,668 @@
   <span id="connBadge" class="badge">conectando…</span>
   <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
   <span class="spacer"></span>
-  <label class="maxhr">FC máx
-    <input id="maxHr" type="number" min="120" max="230" step="1"> bpm
-  </label>
+  <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
 
-<div class="main">
-  <section class="panel bpm-wrap">
+<div class="layout">
+  <section class="panel bpm-panel">
     <div id="heart" class="heart">♥</div>
     <div id="bpm" class="bpm">--</div>
     <div class="bpm-unit">BPM</div>
     <div id="zone" class="zone">sin señal</div>
+    <div id="trend" class="trend"></div>
+    <div class="gauge-wrap" aria-hidden="true">
+      <svg viewBox="0 0 140 140">
+        <circle class="gauge-track" cx="70" cy="70" r="58"></circle>
+        <circle id="gaugeArc" class="gauge-arc" cx="70" cy="70" r="58"></circle>
+      </svg>
+      <div class="gauge-center">
+        <div id="gaugePct" class="gauge-pct">—</div>
+        <div class="gauge-label">% FC MÁX</div>
+      </div>
+    </div>
     <div id="elapsed" class="elapsed">sesión 00:00</div>
   </section>
 
-  <section class="panel chart-wrap">
-    <h2>Sesión</h2>
+  <section class="panel chart-panel">
+    <h2>Sesión en vivo</h2>
     <canvas id="chart"></canvas>
+    <div class="spark-label">HISTORIAL COMPLETO</div>
+    <canvas id="spark"></canvas>
+  </section>
+
+  <div class="cards" id="cards"></div>
+
+  <section class="panel zones-panel">
+    <div class="zones" id="zones"></div>
   </section>
 </div>
 
-<div class="stats">
-  <section class="panel stat"><div class="v" id="statMin">--</div><div class="k">Mín</div></section>
-  <section class="panel stat"><div class="v" id="statAvg">--</div><div class="k">Promedio</div></section>
-  <section class="panel stat"><div class="v" id="statMax">--</div><div class="k">Máx</div></section>
-</div>
-
-<section class="panel">
-  <div class="zones" id="zones"></div>
-</section>
-
 <footer>Puente del reloj: <a href="/bridge">/bridge</a> · Sin reloj, prueba con <code>npm run simulate</code></footer>
+
+<div class="settings-overlay" id="settingsOverlay" hidden>
+  <div class="settings-card" role="dialog" aria-label="Ajustes personales">
+    <h2>Ajustes personales</h2>
+    <div class="settings">
+      <label>Edad (años)
+        <input id="setAge" type="number" min="10" max="100" step="1">
+      </label>
+      <label>Peso (kg)
+        <input id="setWeight" type="number" min="30" max="250" step="0.5">
+      </label>
+      <label>Sexo
+        <select id="setSex">
+          <option value="H">Hombre</option>
+          <option value="M">Mujer</option>
+        </select>
+      </label>
+      <label>FC en reposo (bpm)
+        <input id="setRestHr" type="number" min="30" max="120" step="1">
+      </label>
+      <label>FC máxima (bpm)
+        <input id="setMaxHr" type="number" min="120" max="230" step="1">
+      </label>
+    </div>
+    <p class="settings-note">Estos datos alimentan las calorías (Keytel), el TRIMP de
+    Banister, el % de reserva y las zonas. Se guardan solo en este navegador.
+    Si dejas un campo vacío, las métricas que lo necesitan muestran «—».</p>
+    <button id="settingsClose" class="settings-close" type="button">Listo</button>
+  </div>
+</div>
 
 <script>
 'use strict';
 
-// Zonas por % de FC máxima: [nombre, desde%, color]
-const ZONES = [
-  ['Z1 · suave',    0.00, '#7d8aa0'],
-  ['Z2 · base',     0.60, '#3fa7ff'],
-  ['Z3 · aeróbico', 0.70, '#35d07f'],
-  ['Z4 · umbral',   0.80, '#ffb02e'],
-  ['Z5 · máximo',   0.90, '#ff4747'],
-];
+// === MetricsEngine (puro, sin DOM; espejo de Metrics.kt en la app) ===
+// Métricas calculables desde el stream de BPM (~1 muestra/s). Fórmulas y
+// límites documentados en el README raíz, sección «Métricas calculadas».
+const ZONE_THRESHOLDS = [0.00, 0.60, 0.70, 0.80, 0.90]; // fracción de FCmáx
 
-const $ = (id) => document.getElementById(id);
-const maxHrInput = $('maxHr');
-maxHrInput.value = localStorage.getItem('maxHr') || 190;
-maxHrInput.addEventListener('change', () => {
-  localStorage.setItem('maxHr', maxHrInput.value);
-  recomputeZones();
-});
-const maxHr = () => Math.min(230, Math.max(120, Number(maxHrInput.value) || 190));
+function validAge(p)    { return p.ageYears != null && p.ageYears >= 10 && p.ageYears <= 100; }
+function validWeight(p) { return p.weightKg != null && p.weightKg >= 30 && p.weightKg <= 250; }
+function validSex(p)    { return p.sex === 'H' || p.sex === 'M'; }
+function validRest(p)   { return p.restHr != null && p.restHr >= 30 && p.restHr <= 120; }
+function validMax(p)    { return p.maxHr != null && p.maxHr >= 120 && p.maxHr <= 230; }
+function validReserve(p) {
+  return validRest(p) && validMax(p) && p.maxHr > p.restHr;
+}
+// Solo para colorear zonas/gráfica si falta la FCmáx; las métricas que la
+// necesitan muestran «—» en vez de usar este valor.
+function effectiveMaxHr(p) { return validMax(p) ? p.maxHr : 190; }
 
-function zoneIndex(bpm) {
-  const pct = bpm / maxHr();
+function zoneIndexFor(bpm, maxHr) {
+  const pct = bpm / maxHr;
   let idx = 0;
-  ZONES.forEach((z, i) => { if (pct >= z[1]) idx = i; });
+  ZONE_THRESHOLDS.forEach((t, i) => { if (pct >= t) idx = i; });
   return idx;
 }
 
-// --- Estado de la sesión ---
-let samples = [];          // {bpm, ts, source}
-let zoneSeconds = ZONES.map(() => 0);
-let lastSampleAt = 0;      // Date.now() de la última muestra recibida
-let simulated = false;
-
-function addSample(s, { fromHistory = false } = {}) {
-  const prev = samples[samples.length - 1];
-  samples.push(s);
-  if (prev) {
-    const dt = Math.min(10, Math.max(0, (s.ts - prev.ts) / 1000));
-    zoneSeconds[zoneIndex(prev.bpm)] += dt;
-  }
-  if (!fromHistory) {
-    lastSampleAt = Date.now();
-    simulated = s.source === 'simulator';
-    renderLive(s);
-  }
+// Keytel et al.: kJ/min a partir de FC, peso (kg), edad y sexo → kcal/min.
+function keytelKcalPerMin(bpm, p) {
+  if (!validAge(p) || !validWeight(p) || !validSex(p)) return null;
+  const kj = p.sex === 'H'
+    ? -55.0969 + 0.6309 * bpm + 0.1988 * p.weightKg + 0.2017 * p.ageYears
+    : -20.4022 + 0.4472 * bpm - 0.1263 * p.weightKg + 0.074 * p.ageYears;
+  return Math.max(0, kj / 4.184);
 }
 
-function recomputeZones() {
-  zoneSeconds = ZONES.map(() => 0);
-  for (let i = 1; i < samples.length; i++) {
-    const dt = Math.min(10, Math.max(0, (samples[i].ts - samples[i - 1].ts) / 1000));
-    zoneSeconds[zoneIndex(samples[i - 1].bpm)] += dt;
-  }
-  renderStats(); drawChart();
-  const last = samples[samples.length - 1];
-  if (last) renderLive(last);
+// Factor de Banister por minuto a una fracción de reserva dada (0..1).
+function banisterPerMin(hrr, p) {
+  if (!validSex(p)) return null;
+  return p.sex === 'H'
+    ? hrr * 0.64 * Math.exp(1.92 * hrr)
+    : hrr * 0.86 * Math.exp(1.67 * hrr);
 }
 
-// --- Render ---
+function createMetricsEngine(profile) {
+  let prof = profile;
+  let samples = []; // {bpm, ts}
+  let zoneSeconds, edwards, banister, kcal, sumBpm, minBpm, maxBpm;
+  // Recuperación cardíaca (HRR60): pico sostenido -> caída >= 15 bpm.
+  let peakBpm, peakTs, holdStartTs, holdSecSaved, measuring, lastHrr;
+
+  function resetAccumulators() {
+    zoneSeconds = [0, 0, 0, 0, 0];
+    edwards = 0; banister = 0; kcal = 0;
+    sumBpm = 0; minBpm = null; maxBpm = null;
+    peakBpm = null; peakTs = null; holdStartTs = null; holdSecSaved = 0;
+    measuring = null; lastHrr = null;
+  }
+  resetAccumulators();
+
+  function integrate(prev, dtSec) {
+    if (dtSec <= 0) return;
+    const zi = zoneIndexFor(prev.bpm, effectiveMaxHr(prof));
+    zoneSeconds[zi] += dtSec;
+    edwards += (dtSec / 60) * (zi + 1); // Edwards: minutos en zona × peso 1-5
+    if (validReserve(prof) && validSex(prof)) {
+      const hrr = Math.min(1, Math.max(0,
+        (prev.bpm - prof.restHr) / (prof.maxHr - prof.restHr)));
+      banister += (dtSec / 60) * banisterPerMin(hrr, prof);
+    }
+    const kpm = keytelKcalPerMin(prev.bpm, prof);
+    if (kpm != null) kcal += (dtSec / 60) * kpm;
+  }
+
+  function resetPeak(bpm, ts) {
+    peakBpm = bpm; peakTs = ts; holdStartTs = ts; holdSecSaved = 0;
+  }
+
+  function updateHrr(bpm, ts) {
+    if (measuring) {
+      if (bpm >= measuring.peakBpm - 5) {
+        // Volvió a subir: no fue fin de esfuerzo, se cancela.
+        measuring = null;
+        resetPeak(bpm, ts);
+      } else if (ts >= measuring.peakTs + 60000) {
+        lastHrr = { value: measuring.peakBpm - bpm, atTs: measuring.peakTs,
+                    peakBpm: measuring.peakBpm };
+        measuring = null;
+        resetPeak(bpm, ts);
+      }
+      return;
+    }
+    if (peakBpm == null || bpm > peakBpm) { resetPeak(bpm, ts); return; }
+    if (bpm >= peakBpm - 5) {
+      if (holdStartTs == null) holdStartTs = ts;
+      // peakTs = último instante junto al pico (fin de la meseta), no el
+      // primero: desde ahí se cuentan los 60 s de recuperación.
+      if (bpm >= peakBpm - 2) peakTs = ts;
+      return;
+    }
+    // Por debajo de pico-5: ¿es una caída de verdad? El sostén se mide al
+    // salir de la banda del pico y se conserva hasta decidir.
+    if (holdStartTs != null) {
+      holdSecSaved = (ts - holdStartTs) / 1000;
+      holdStartTs = null;
+    }
+    const holdSec = holdSecSaved;
+    const effortOk = !validRest(prof) || peakBpm >= prof.restHr + 40;
+    if (bpm <= peakBpm - 15 && holdSec >= 10 && effortOk &&
+        ts - peakTs <= 90000) {
+      measuring = { peakBpm, peakTs };
+      if (ts >= peakTs + 60000) updateHrr(bpm, ts); // caída detectada tarde
+    } else if (bpm <= peakBpm - 15 || ts - peakTs > 180000) {
+      resetPeak(bpm, ts); // pico viejo o caída sin sostén: nueva base
+    }
+  }
+
+  function add(bpm, ts) {
+    const prev = samples[samples.length - 1];
+    if (prev) {
+      // Huecos > 10 s no se integran completos (señal perdida ≠ esfuerzo).
+      const dt = Math.min(10, Math.max(0, (ts - prev.ts) / 1000));
+      integrate(prev, dt);
+    }
+    samples.push({ bpm, ts });
+    sumBpm += bpm;
+    minBpm = minBpm == null ? bpm : Math.min(minBpm, bpm);
+    maxBpm = maxBpm == null ? bpm : Math.max(maxBpm, bpm);
+    updateHrr(bpm, ts);
+  }
+
+  function snapshot() {
+    const n = samples.length;
+    const last = samples[n - 1] || null;
+    const spanSec = n > 1 ? (last.ts - samples[0].ts) / 1000 : 0;
+    let driftPct = null;
+    if (spanSec > 600) {
+      const mid = samples[0].ts + (last.ts - samples[0].ts) / 2;
+      let s1 = 0, c1 = 0, s2 = 0, c2 = 0;
+      for (const s of samples) {
+        if (s.ts <= mid) { s1 += s.bpm; c1++; } else { s2 += s.bpm; c2++; }
+      }
+      if (c1 && c2) driftPct = 100 * ((s2 / c2) - (s1 / c1)) / (s1 / c1);
+    }
+    let restSession = null;
+    if (n) {
+      const sorted = samples.map((s) => s.bpm).sort((a, b) => a - b);
+      restSession = sorted[Math.max(0, Math.ceil(0.05 * n) - 1)]; // percentil 5
+    }
+    return {
+      count: n,
+      currentBpm: last ? last.bpm : null,
+      durationSec: spanSec,
+      avgBpm: n ? sumBpm / n : null,
+      minBpm, maxBpm,
+      pctMax: last && validMax(prof) ? 100 * last.bpm / prof.maxHr : null,
+      pctReserve: last && validReserve(prof)
+        ? 100 * (last.bpm - prof.restHr) / (prof.maxHr - prof.restHr) : null,
+      zoneIndex: last ? zoneIndexFor(last.bpm, effectiveMaxHr(prof)) : null,
+      zoneSeconds: zoneSeconds.slice(),
+      edwardsTrimp: validMax(prof) ? edwards : null,
+      banisterTrimp: validReserve(prof) && validSex(prof) ? banister : null,
+      kcalTotal: keytelKcalPerMin(0, prof) != null ? kcal : null,
+      kcalPerMin: last ? keytelKcalPerMin(last.bpm, prof) : null,
+      driftPct,
+      hrr60: lastHrr,
+      restSessionBpm: restSession,
+    };
+  }
+
+  return {
+    add,
+    reset() { samples = []; resetAccumulators(); },
+    setProfile(p) {
+      prof = p;
+      const kept = samples;
+      samples = []; resetAccumulators();
+      kept.forEach((s) => add(s.bpm, s.ts));
+    },
+    snapshot,
+  };
+}
+// === fin MetricsEngine ===
+
+// Zonas por % de FC máxima: [nombre, color] (umbrales en ZONE_THRESHOLDS)
+const ZONES = [
+  ['Z1 · suave',    '#7d8aa0'],
+  ['Z2 · base',     '#3fa7ff'],
+  ['Z3 · aeróbico', '#35d07f'],
+  ['Z4 · umbral',   '#ffb02e'],
+  ['Z5 · máximo',   '#ff4747'],
+];
+const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const ZONE_RGB = ZONES.map((z) => hexRgb(z[1]));
+
+const $ = (id) => document.getElementById(id);
+
+// --- Perfil persistido (con migración de la antigua clave maxHr) ---
+const DEFAULT_PROFILE = { ageYears: 35, weightKg: 75, sex: 'H', restHr: 60, maxHr: 190 };
+function loadProfile() {
+  try {
+    const raw = localStorage.getItem('hrProfile');
+    if (raw) return Object.assign({}, DEFAULT_PROFILE, JSON.parse(raw));
+  } catch { /* perfil corrupto: defaults */ }
+  const legacyMax = Number(localStorage.getItem('maxHr'));
+  const p = Object.assign({}, DEFAULT_PROFILE);
+  if (legacyMax >= 120 && legacyMax <= 230) p.maxHr = legacyMax;
+  return p;
+}
+let profile = loadProfile();
+const engine = createMetricsEngine(profile);
+const maxHr = () => effectiveMaxHr(profile);
+const zoneIndex = (bpm) => zoneIndexFor(bpm, maxHr());
+
+const settingInputs = {
+  ageYears: $('setAge'), weightKg: $('setWeight'), sex: $('setSex'),
+  restHr: $('setRestHr'), maxHr: $('setMaxHr'),
+};
+function fillSettings() {
+  settingInputs.ageYears.value = profile.ageYears ?? '';
+  settingInputs.weightKg.value = profile.weightKg ?? '';
+  settingInputs.sex.value = profile.sex || 'H';
+  settingInputs.restHr.value = profile.restHr ?? '';
+  settingInputs.maxHr.value = profile.maxHr ?? '';
+}
+function readSettings() {
+  const num = (el) => {
+    const v = Number(el.value);
+    return el.value.trim() === '' || Number.isNaN(v) ? null : v;
+  };
+  profile = {
+    ageYears: num(settingInputs.ageYears),
+    weightKg: num(settingInputs.weightKg),
+    sex: settingInputs.sex.value,
+    restHr: num(settingInputs.restHr),
+    maxHr: num(settingInputs.maxHr),
+  };
+  localStorage.setItem('hrProfile', JSON.stringify(profile));
+  engine.setProfile(profile);
+  renderStats(); chartDirty = true; sparkDirty = true;
+}
+Object.values(settingInputs).forEach((el) => el.addEventListener('change', readSettings));
+fillSettings();
+$('settingsBtn').addEventListener('click', () => { $('settingsOverlay').hidden = false; });
+$('settingsClose').addEventListener('click', () => { $('settingsOverlay').hidden = true; });
+$('settingsOverlay').addEventListener('click', (ev) => {
+  if (ev.target === ev.currentTarget) ev.currentTarget.hidden = true;
+});
+
+// --- Tarjetas de métricas (valores animados con interpolación) ---
 function fmtClock(sec) {
   sec = Math.round(sec);
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
   const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
+// [id, etiqueta, formato(valor)->texto, ¿numérica animable?, ¿destacada?]
+const CARD_DEFS = [
+  ['statDuration',    'Duración',           (v) => fmtClock(v), false, false],
+  ['statPctReserve',  '% reserva',          (v) => Math.round(v) + '%', true, true],
+  ['statAvg',         'Promedio',           (v) => String(Math.round(v)), true, false],
+  ['statMin',         'Mín',                (v) => String(Math.round(v)), true, false],
+  ['statMax',         'Máx',                (v) => String(Math.round(v)), true, false],
+  ['statEdwards',     'TRIMP Edwards',      (v) => v.toFixed(1), true, true],
+  ['statBanister',    'TRIMP Banister',     (v) => v.toFixed(1), true, true],
+  ['statKcal',        'Calorías (kcal)',    (v) => String(Math.round(v)), true, true],
+  ['statKcalMin',     'kcal/min',           (v) => v.toFixed(1), true, false],
+  ['statDrift',       'Deriva cardíaca',    (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', true, false],
+  ['statHrr',         'Recuperación 60 s',  null, false, false],
+  ['statRestSession', 'FC reposo sesión',   (v) => String(Math.round(v)), true, false],
+];
+$('cards').innerHTML = CARD_DEFS.map(([id, label, , , hot], i) => `
+  <section class="stat${hot ? ' hot' : ''}" style="animation-delay:${0.1 + i * 0.05}s">
+    <div class="v" id="${id}">—</div><div class="k">${label}</div>
+  </section>`).join('');
+const cardState = {}; // id -> {target, shown, text}
+CARD_DEFS.forEach(([id]) => { cardState[id] = { target: null, shown: null, text: '—' }; });
+function setCard(id, value) {
+  const st = cardState[id];
+  st.target = value;
+  if (value == null) { st.shown = null; }
+  else if (st.shown == null) { st.shown = value; }
+}
 
-function renderLive(s) {
-  $('bpm').textContent = s.bpm;
-  const zi = zoneIndex(s.bpm);
-  const zoneEl = $('zone');
-  zoneEl.textContent = ZONES[zi][0];
-  zoneEl.style.background = ZONES[zi][2];
-  zoneEl.style.color = '#0b0e13';
-  $('bpm').style.color = ZONES[zi][2];
-  const heart = $('heart');
-  heart.classList.remove('beat'); void heart.offsetWidth; heart.classList.add('beat');
-  $('simBadge').hidden = !simulated;
-  renderStats(); drawChart();
+// Filas de tiempo en zona
+$('zones').innerHTML = ZONES.map((z) => `
+  <div class="zrow">
+    <div class="zhead">
+      <span class="zname" style="color:${z[1]}">${z[0]}</span>
+      <span class="ztime">00:00</span>
+    </div>
+    <div class="zbar"><div class="zfill" style="background:${z[1]};
+      box-shadow:0 0 12px ${z[1]}"></div></div>
+  </div>`).join('');
+
+// --- Estado de la sesión ---
+let samples = [];          // {bpm, ts, source} para gráfica/sparkline/tendencia
+let lastSampleAt = 0;
+let simulated = false;
+let chartDirty = true, sparkDirty = true;
+
+function addSample(s, { fromHistory = false } = {}) {
+  samples.push(s);
+  engine.add(s.bpm, s.ts);
+  chartDirty = true; sparkDirty = true;
+  if (!fromHistory) {
+    lastSampleAt = Date.now();
+    simulated = s.source === 'simulator';
+    $('simBadge').hidden = !simulated;
+    renderStats();
+  }
 }
 
 function renderStats() {
-  if (!samples.length) return;
-  const bpms = samples.map((s) => s.bpm);
-  $('statMin').textContent = Math.min(...bpms);
-  $('statMax').textContent = Math.max(...bpms);
-  $('statAvg').textContent = Math.round(bpms.reduce((a, b) => a + b, 0) / bpms.length);
-  const total = zoneSeconds.reduce((a, b) => a + b, 0) || 1;
+  const m = engine.snapshot();
+  if (!m.count) return;
+  setCard('statDuration', m.durationSec);
+  setCard('statPctReserve', m.pctReserve);
+  setCard('statAvg', m.avgBpm);
+  setCard('statMin', m.minBpm);
+  setCard('statMax', m.maxBpm);
+  setCard('statEdwards', m.edwardsTrimp);
+  setCard('statBanister', m.banisterTrimp);
+  setCard('statKcal', m.kcalTotal);
+  setCard('statKcalMin', m.kcalPerMin);
+  setCard('statDrift', m.driftPct);
+  setCard('statRestSession', m.restSessionBpm);
+  const hrrEl = $('statHrr');
+  hrrEl.textContent = m.hrr60 == null ? '—'
+    : `${m.hrr60.value} bpm · ${new Date(m.hrr60.atTs).toLocaleTimeString('es-MX',
+        { hour: '2-digit', minute: '2-digit' })}`;
+  $('elapsed').textContent = 'sesión ' + fmtClock(Math.max(0, m.durationSec));
+  const total = m.zoneSeconds.reduce((a, b) => a + b, 0) || 1;
   document.querySelectorAll('.zfill').forEach((el, i) => {
-    el.style.width = (100 * zoneSeconds[i] / total) + '%';
+    el.style.width = (100 * m.zoneSeconds[i] / total) + '%';
   });
   document.querySelectorAll('.ztime').forEach((el, i) => {
-    el.textContent = fmtClock(zoneSeconds[i]);
+    el.textContent = fmtClock(m.zoneSeconds[i]);
   });
-  const span = (samples[samples.length - 1].ts - samples[0].ts) / 1000;
-  $('elapsed').textContent = 'sesión ' + fmtClock(Math.max(0, span));
+  renderTrend(m);
+  gaugeTarget = m.pctMax;
 }
 
-// Filas de zonas
-$('zones').innerHTML = ZONES.map((z, i) => `
-  <div class="zrow">
-    <span style="color:${z[2]};font-weight:700">${z[0]}</span>
-    <div class="zbar"><div class="zfill" style="background:${z[2]}"></div></div>
-    <span class="ztime">00:00</span>
-  </div>`).join('');
+function renderTrend(m) {
+  const el = $('trend');
+  const last = samples[samples.length - 1];
+  if (!last || m.durationSec < 65) { el.textContent = ''; el.className = 'trend'; return; }
+  const targetTs = last.ts - 60000;
+  let lo = 0, hi = samples.length - 1;
+  while (lo < hi) { // búsqueda binaria: primera muestra >= hace 60 s
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].ts < targetTs) lo = mid + 1; else hi = mid;
+  }
+  const delta = last.bpm - samples[lo].bpm;
+  if (delta === 0) { el.textContent = '— 0 bpm / min'; el.className = 'trend'; return; }
+  el.textContent = `${delta > 0 ? '▲' : '▼'} ${delta > 0 ? '+' : ''}${delta} bpm / min`;
+  el.className = 'trend ' + (delta > 0 ? 'up' : 'down');
+}
 
-// --- Gráfica (canvas propio, sin librerías) ---
+// --- Animación: BPM interpolado, latido, color de zona, gauge, tarjetas ---
+let shownBpm = null;        // valor interpolado que se pinta
+let zoneRgb = ZONE_RGB[2].slice();
+let gaugeTarget = null, gaugeShown = null;
+let beatPhase = 0;          // 0..1 dentro del latido actual
+let viewEnd = null;         // borde derecho suavizado de la gráfica
+const gaugeArc = $('gaugeArc');
+const GAUGE_C = 2 * Math.PI * 58;
+gaugeArc.style.strokeDasharray = String(GAUGE_C);
+gaugeArc.style.strokeDashoffset = String(GAUGE_C);
+
+let lastFrame = performance.now();
+let chartFrameSkip = false;
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+  const last = samples[samples.length - 1];
+  const lerpK = 1 - Math.exp(-dt * 7); // suavizado independiente de fps
+
+  if (last) {
+    // Número BPM: interpolación hacia el valor real
+    shownBpm = shownBpm == null ? last.bpm : shownBpm + (last.bpm - shownBpm) * lerpK;
+    if (Math.abs(last.bpm - shownBpm) < 0.05) shownBpm = last.bpm;
+    const bpmText = String(Math.round(shownBpm));
+    if ($('bpm').textContent !== bpmText) $('bpm').textContent = bpmText;
+
+    // Latido visual sincronizado con el BPM actual
+    beatPhase = (beatPhase + dt * last.bpm / 60) % 1;
+    const pulse = Math.exp(-beatPhase * 6); // golpe y decaimiento
+    $('heart').style.transform = `scale(${1 + 0.32 * pulse})`;
+    $('bpm').style.transform = `scale(${1 + 0.022 * pulse})`;
+
+    // Color de zona con transición (variable CSS que tiñe todo)
+    const target = ZONE_RGB[zoneIndex(last.bpm)];
+    let changed = false;
+    for (let i = 0; i < 3; i++) {
+      const next = zoneRgb[i] + (target[i] - zoneRgb[i]) * lerpK;
+      if (Math.abs(next - zoneRgb[i]) > 0.05) changed = true;
+      zoneRgb[i] = next;
+    }
+    if (changed) {
+      document.documentElement.style.setProperty('--zone-color',
+        `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`);
+      chartDirty = true; // el glow sigue al color
+    }
+    const zoneName = ZONES[zoneIndex(last.bpm)][0];
+    if ($('zone').textContent !== zoneName) $('zone').textContent = zoneName;
+
+    // Borde derecho de la gráfica: desplazamiento suave
+    viewEnd = viewEnd == null ? last.ts : viewEnd + (last.ts - viewEnd) * lerpK;
+    if (Math.abs(last.ts - viewEnd) > 30) chartDirty = true;
+  }
+
+  // Gauge %FCmáx
+  if (gaugeTarget != null) {
+    gaugeShown = gaugeShown == null ? gaugeTarget
+      : gaugeShown + (gaugeTarget - gaugeShown) * lerpK;
+    const frac = Math.min(1, Math.max(0, gaugeShown / 100));
+    gaugeArc.style.strokeDashoffset = String(GAUGE_C * (1 - frac));
+    const pctText = Math.round(gaugeShown) + '%';
+    if ($('gaugePct').textContent !== pctText) $('gaugePct').textContent = pctText;
+  }
+
+  // Tarjetas numéricas: cuentan hacia el valor objetivo
+  for (const [id, , format, animable] of CARD_DEFS) {
+    if (!format) continue;
+    const st = cardState[id];
+    if (st.target == null) {
+      if (st.text !== '—') { st.text = '—'; $(id).textContent = '—'; }
+      continue;
+    }
+    if (animable && st.shown != null) {
+      st.shown += (st.target - st.shown) * lerpK;
+      if (Math.abs(st.target - st.shown) < 0.01) st.shown = st.target;
+    } else {
+      st.shown = st.target;
+    }
+    const text = format(st.shown);
+    if (text !== st.text) { st.text = text; $(id).textContent = text; }
+  }
+
+  // Gráfica a ~30 fps cuando hay algo nuevo o en movimiento
+  chartFrameSkip = !chartFrameSkip;
+  if (chartDirty && chartFrameSkip) { drawChart(); chartDirty = false; }
+  if (sparkDirty) { drawSpark(); sparkDirty = false; }
+}
+requestAnimationFrame(animate);
+
+// --- Gráfica principal neón (canvas, sin librerías) ---
 const canvas = $('chart');
-function drawChart() {
+const spark = $('spark');
+function fitCanvas(c) {
   const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (!w || !h) return;
-  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
-  const ctx = canvas.getContext('2d');
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return null;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const ctx = c.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+const zoneColorCss = () =>
+  `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`;
+
+function drawChart() {
+  const fit = fitCanvas(canvas);
+  if (!fit) return;
+  const { ctx, w, h } = fit;
   ctx.clearRect(0, 0, w, h);
   if (samples.length < 2) {
     ctx.fillStyle = '#8b96a5'; ctx.font = '15px system-ui'; ctx.textAlign = 'center';
     ctx.fillText('Esperando muestras… conecta el puente o corre el simulador', w / 2, h / 2);
     return;
   }
-  const padL = 38, padR = 10, padT = 10, padB = 22;
-  const t0 = samples[0].ts, t1 = Math.max(samples[samples.length - 1].ts, t0 + 60000);
+  const padL = 40, padR = 12, padT = 12, padB = 24;
+  const WINDOW_MS = 5 * 60000; // ventana móvil de 5 min (o la sesión si es menor)
+  const t1 = Math.max(viewEnd ?? samples[samples.length - 1].ts,
+                      samples[0].ts + 60000);
+  const t0 = Math.max(samples[0].ts, t1 - WINDOW_MS);
   const yMax = Math.max(maxHr(), Math.max(...samples.map((s) => s.bpm)) + 5);
   const yMin = 40;
   const X = (ts) => padL + (w - padL - padR) * (ts - t0) / (t1 - t0);
   const Y = (bpm) => padT + (h - padT - padB) * (1 - (bpm - yMin) / (yMax - yMin));
 
-  // Bandas de zona
+  // Bandas de zona tenues
   ZONES.forEach((z, i) => {
-    const from = Math.max(yMin, z[1] * maxHr());
-    const to = i + 1 < ZONES.length ? ZONES[i + 1][1] * maxHr() : yMax;
+    const from = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const to = i + 1 < ZONES.length ? ZONE_THRESHOLDS[i + 1] * maxHr() : yMax;
     if (to <= yMin) return;
-    ctx.fillStyle = z[2] + '22';
-    ctx.fillRect(padL, Y(Math.min(to, yMax)), w - padL - padR, Y(from) - Y(Math.min(to, yMax)));
+    ctx.fillStyle = z[1] + '14';
+    ctx.fillRect(padL, Y(Math.min(to, yMax)), w - padL - padR,
+                 Y(from) - Y(Math.min(to, yMax)));
   });
-  // Eje Y
+  // Ejes
   ctx.fillStyle = '#8b96a5'; ctx.font = '11px system-ui'; ctx.textAlign = 'right';
   for (let bpm = 60; bpm <= yMax; bpm += 30) ctx.fillText(bpm, padL - 6, Y(bpm) + 4);
-  // Eje X (minutos desde el inicio)
   ctx.textAlign = 'center';
   const totalMin = (t1 - t0) / 60000;
-  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : 2;
-  for (let m = 0; m <= totalMin; m += stepMin) {
-    ctx.fillText(m + 'm', X(t0 + m * 60000), h - 6);
+  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : 1;
+  const startMin = Math.ceil((t0 - samples[0].ts) / 60000 / stepMin) * stepMin;
+  for (let m = startMin; samples[0].ts + m * 60000 <= t1; m += stepMin) {
+    ctx.fillText(m + 'm', X(samples[0].ts + m * 60000), h - 7);
   }
-  // Línea de FC, coloreada por zona
-  ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
-  for (let i = 1; i < samples.length; i++) {
-    ctx.strokeStyle = ZONES[zoneIndex(samples[i].bpm)][2];
+
+  // Muestras visibles (con una de margen a la izquierda)
+  let start = samples.length - 1;
+  while (start > 0 && samples[start].ts > t0) start--;
+  const visible = samples.slice(start);
+  if (visible.length < 2) return;
+
+  // Degradado vertical por zonas: la curva se tiñe según su altura (FC)
+  const grad = ctx.createLinearGradient(0, Y(yMax), 0, Y(yMin));
+  ZONES.forEach((z, i) => {
+    const bpmAt = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const stop = Math.min(1, Math.max(0, (yMax - bpmAt) / (yMax - yMin)));
+    grad.addColorStop(stop, z[1]);
+  });
+
+  const tracePath = () => {
     ctx.beginPath();
-    ctx.moveTo(X(samples[i - 1].ts), Y(samples[i - 1].bpm));
-    ctx.lineTo(X(samples[i].ts), Y(samples[i].bpm));
-    ctx.stroke();
-  }
-  // Punto actual
-  const last = samples[samples.length - 1];
+    visible.forEach((s, i) => {
+      const x = X(s.ts), y = Y(s.bpm);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+  };
+
+  // Área bajo la curva con gradiente translúcido del color de zona
+  tracePath();
+  ctx.lineTo(X(visible[visible.length - 1].ts), Y(yMin));
+  ctx.lineTo(X(visible[0].ts), Y(yMin));
+  ctx.closePath();
+  const areaGrad = ctx.createLinearGradient(0, padT, 0, h - padB);
+  const zc = zoneColorCss();
+  areaGrad.addColorStop(0, zc.replace('rgb', 'rgba').replace(')', ',0.34)'));
+  areaGrad.addColorStop(1, zc.replace('rgb', 'rgba').replace(')', ',0)'));
+  ctx.fillStyle = areaGrad;
+  ctx.fill();
+
+  // Halo neón (trazo grueso translúcido con glow) + curva principal
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  tracePath();
+  ctx.strokeStyle = grad;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 9;
+  ctx.shadowColor = zc;
+  ctx.shadowBlur = 22;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  tracePath();
+  ctx.lineWidth = 3;
+  ctx.shadowBlur = 12;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Punto actual pulsante
+  const last = visible[visible.length - 1];
   ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(X(last.ts), Y(last.bpm), 4, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowColor = zc; ctx.shadowBlur = 16;
+  ctx.beginPath(); ctx.arc(X(last.ts), Y(last.bpm), 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
 }
-window.addEventListener('resize', drawChart);
+
+// Sparkline: historial completo de la sesión en miniatura
+function drawSpark() {
+  const fit = fitCanvas(spark);
+  if (!fit) return;
+  const { ctx, w, h } = fit;
+  ctx.clearRect(0, 0, w, h);
+  if (samples.length < 2) return;
+  const t0 = samples[0].ts;
+  const t1 = Math.max(samples[samples.length - 1].ts, t0 + 60000);
+  const yMax = Math.max(maxHr(), Math.max(...samples.map((s) => s.bpm)) + 5);
+  const yMin = 40;
+  const X = (ts) => 2 + (w - 4) * (ts - t0) / (t1 - t0);
+  const Y = (bpm) => 3 + (h - 6) * (1 - (bpm - yMin) / (yMax - yMin));
+  // Submuestreo a ~1 punto por píxel para sesiones largas
+  const step = Math.max(1, Math.floor(samples.length / Math.max(1, w)));
+  ctx.beginPath();
+  for (let i = 0; i < samples.length; i += step) {
+    const x = X(samples[i].ts), y = Y(samples[i].bpm);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  const last = samples[samples.length - 1];
+  ctx.lineTo(X(last.ts), Y(last.bpm));
+  ctx.strokeStyle = zoneColorCss();
+  ctx.lineWidth = 1.6;
+  ctx.shadowColor = zoneColorCss();
+  ctx.shadowBlur = 6;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+}
+window.addEventListener('resize', () => { chartDirty = true; sparkDirty = true; });
 
 // --- WebSocket con reconexión automática ---
 let ws = null, retryMs = 1000;
@@ -271,14 +853,17 @@ function connect() {
   ws.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'history') {
-      samples = []; zoneSeconds = ZONES.map(() => 0);
+      samples = []; engine.reset();
+      shownBpm = null; viewEnd = null; gaugeShown = null;
       msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
       const last = samples[samples.length - 1];
       if (last) {
         simulated = last.source === 'simulator';
         lastSampleAt = Date.now();
-        renderLive(last);
-      } else { drawChart(); }
+        $('simBadge').hidden = !simulated;
+        renderStats();
+      }
+      chartDirty = true; sparkDirty = true;
     } else if (msg.type === 'hr') {
       addSample(msg);
     }
@@ -300,8 +885,6 @@ setInterval(() => {
   else if (lastSampleAt) setBadge('sin señal hace ' + Math.round(age / 1000) + ' s', 'stale');
   else setBadge('conectado · esperando señal', '');
 }, 1000);
-
-drawChart();
 </script>
 </body>
 </html>
