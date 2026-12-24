@@ -23,6 +23,8 @@ server/            Servidor Node (única dependencia: ws)
 public/
   dashboard.html   BPM en vivo, gráfica de sesión, zonas, min/máx/promedio
   bridge.html      Puente Web Bluetooth: reloj (0x180D/0x2A37) -> WebSocket
+android-bridge/    App Android puente: mismo BLE->WebSocket con la pantalla
+                   apagada (servicio en primer plano); APK por GitHub Actions
 tools/
   simulator.js     Entrenamiento simulado para probar sin reloj
 docs/
@@ -71,7 +73,9 @@ con HTTPS (Render, Railway, VPS…; escucha en `process.env.PORT`), abre
   calorías ni SpO2. Eso sería la fase Health Kit Extended — ver la
   investigación.
 - Web Bluetooth: solo Chrome/Edge en Android/escritorio, con HTTPS o
-  localhost y la pestaña del puente viva. Nada en iOS.
+  localhost y la pestaña del puente viva. Nada en iOS. Para entrenar con el
+  celular en la bolsa está la app de [`android-bridge/`](android-bridge/),
+  que hace de puente con la pantalla apagada.
 - Sin autenticación: cualquiera con la URL puede ver el dashboard y publicar
   muestras. Para uso personal está bien; si se expone en serio, toca agregar
   un token al puente.

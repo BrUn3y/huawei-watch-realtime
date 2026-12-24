@@ -1,0 +1,584 @@
+package com.brun3y.hrbridge
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelUuid
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * Puente reloj -> servidor en un servicio en primer plano (tipo
+ * connectedDevice), para que siga trabajando con la pantalla apagada y el
+ * celular en la bolsa mientras Bruney entrena.
+ *
+ * BLE: escanea filtrando por el servicio Heart Rate (0x180D), prefiere el
+ * nombre "HUAWEI WATCH HR…" (así se anuncia el GT 6 Pro al activar
+ * «Transmisiones de datos de frecuencia cardíaca»), se suscribe a las
+ * notificaciones de 0x2A37 y parsea cada muestra.
+ *
+ * WebSocket: publica {"type":"hr","bpm":N,"ts":epoch_ms,"source":"watch"}
+ * (con "rr":[ms,...] si el reloj los emitiera), el mismo protocolo que el
+ * puente de Chrome y el simulador del repo.
+ *
+ * Ambos lados reconectan solos con backoff exponencial. No se usa WakeLock:
+ * el servicio en primer plano basta para recibir callbacks BLE y mantener el
+ * socket con la pantalla apagada.
+ */
+class BridgeService : Service() {
+
+    private enum class BleState { SEARCHING, CONNECTING, CONNECTED, BT_OFF, ERROR }
+    private enum class WsState { NO_URL, INVALID_URL, CONNECTING, OPEN, DOWN }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile private var running = false
+    private var serverUrl: String? = null
+
+    // --- BLE ---
+    private var bleState = BleState.SEARCHING
+    private var gatt: BluetoothGatt? = null
+    private var scanning = false
+    private var fallbackDevice: BluetoothDevice? = null
+    private var bleBackoffMs = INITIAL_BACKOFF_MS
+
+    // --- WebSocket ---
+    private val httpClient = OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+    private var webSocket: WebSocket? = null
+    private var wsState = WsState.NO_URL
+    private var wsBackoffMs = INITIAL_BACKOFF_MS
+    private var wsGeneration = 0
+
+    private val btStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!running) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_ON -> {
+                    Log.i(TAG, "Bluetooth encendido; reanudando escaneo")
+                    bleBackoffMs = INITIAL_BACKOFF_MS
+                    startScan()
+                }
+                BluetoothAdapter.STATE_OFF -> {
+                    bleState = BleState.BT_OFF
+                    scanning = false
+                    closeGatt()
+                    publishState()
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        registerReceiver(
+            btStateReceiver,
+            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopEverything()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val rawUrl = intent?.getStringExtra(EXTRA_URL)
+            ?: prefs.getString(KEY_URL, null)
+        if (rawUrl != null) {
+            prefs.edit().putString(KEY_URL, rawUrl).apply()
+        }
+        val newUrl = rawUrl?.let { normalizeUrl(it) }
+
+        startForegroundWithNotification()
+
+        if (!running) {
+            running = true
+            BridgeState.running = true
+            BridgeState.sentCount = 0
+            serverUrl = newUrl
+            startScan()
+            connectWebSocket()
+        } else if (newUrl != serverUrl) {
+            // URL editada con el servicio vivo: reconectar solo el socket.
+            serverUrl = newUrl
+            wsBackoffMs = INITIAL_BACKOFF_MS
+            connectWebSocket()
+        }
+        publishState()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopEverything()
+        try {
+            unregisterReceiver(btStateReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Ya estaba desregistrado.
+        }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    // ------------------------------------------------------------------ BLE
+
+    @SuppressLint("MissingPermission") // La actividad pide los permisos antes.
+    private fun startScan() {
+        if (!running || scanning || gatt != null) return
+        val adapter = bluetoothAdapter()
+        if (adapter == null || !adapter.isEnabled) {
+            bleState = BleState.BT_OFF
+            publishState()
+            return
+        }
+        val scanner = adapter.bluetoothLeScanner
+        if (scanner == null) {
+            bleState = BleState.BT_OFF
+            publishState()
+            return
+        }
+        val filter = ScanFilter.Builder()
+            .setServiceUuid(ParcelUuid(HR_SERVICE_UUID))
+            .build()
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+        try {
+            scanner.startScan(listOf(filter), settings, scanCallback)
+            scanning = true
+            fallbackDevice = null
+            bleState = BleState.SEARCHING
+            publishState()
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Sin permiso BLE para escanear", e)
+            bleState = BleState.ERROR
+            publishState()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopScan() {
+        if (!scanning) return
+        scanning = false
+        handler.removeCallbacks(fallbackRunnable)
+        try {
+            bluetoothAdapter()?.bluetoothLeScanner?.stopScan(scanCallback)
+        } catch (_: SecurityException) {
+            // Sin permiso: nada que detener.
+        }
+    }
+
+    private val fallbackRunnable = Runnable {
+        // Pasó la espera y no apareció un Huawei: conectar al primer
+        // dispositivo 0x180D que se haya visto (p. ej. una banda de pecho).
+        val device = fallbackDevice
+        if (running && scanning && device != null) {
+            Log.i(TAG, "Conectando a dispositivo HR genérico: ${device.address}")
+            connectTo(device)
+        }
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!running || !scanning) return
+            val name = result.scanRecord?.deviceName ?: safeDeviceName(result.device)
+            if (name != null && name.startsWith(WATCH_NAME_PREFIX)) {
+                Log.i(TAG, "Reloj encontrado: $name (${result.device.address})")
+                connectTo(result.device)
+            } else if (fallbackDevice == null) {
+                fallbackDevice = result.device
+                handler.postDelayed(fallbackRunnable, FALLBACK_WAIT_MS)
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Log.e(TAG, "Escaneo BLE falló: error $errorCode")
+            scanning = false
+            if (running && errorCode != SCAN_FAILED_ALREADY_STARTED) {
+                scheduleRescan()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun safeDeviceName(device: BluetoothDevice): String? =
+        try {
+            device.name
+        } catch (_: SecurityException) {
+            null
+        }
+
+    @SuppressLint("MissingPermission")
+    private fun connectTo(device: BluetoothDevice) {
+        stopScan()
+        bleState = BleState.CONNECTING
+        publishState()
+        try {
+            gatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Sin permiso BLE para conectar", e)
+            bleState = BleState.ERROR
+            publishState()
+            scheduleRescan()
+        }
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt !== this@BridgeService.gatt) return
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    Log.i(TAG, "GATT conectado; descubriendo servicios")
+                    try {
+                        gatt.discoverServices()
+                    } catch (_: SecurityException) {
+                        handleDisconnect()
+                    }
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    Log.i(TAG, "GATT desconectado (status=$status)")
+                    handleDisconnect()
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (gatt !== this@BridgeService.gatt) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.e(TAG, "Descubrimiento de servicios falló: $status")
+                handleDisconnect()
+                return
+            }
+            val characteristic = gatt.getService(HR_SERVICE_UUID)
+                ?.getCharacteristic(HR_MEASUREMENT_UUID)
+            if (characteristic == null) {
+                Log.e(TAG, "El dispositivo no expone 0x180D/0x2A37")
+                handleDisconnect()
+                return
+            }
+            try {
+                gatt.setCharacteristicNotification(characteristic, true)
+                val cccd = characteristic.getDescriptor(CCCD_UUID)
+                if (cccd != null) {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        gatt.writeDescriptor(
+                            cccd,
+                            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        @Suppress("DEPRECATION")
+                        gatt.writeDescriptor(cccd)
+                    }
+                }
+                bleState = BleState.CONNECTED
+                bleBackoffMs = INITIAL_BACKOFF_MS
+                publishState()
+            } catch (e: SecurityException) {
+                Log.e(TAG, "Sin permiso BLE para suscribirse", e)
+                handleDisconnect()
+            }
+        }
+
+        // Android 13+: el valor viene como parámetro.
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            if (characteristic.uuid == HR_MEASUREMENT_UUID) onHrValue(value)
+        }
+
+        // Android 12 y anterior.
+        @Deprecated("Reemplazado en API 33")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            if (characteristic.uuid == HR_MEASUREMENT_UUID) {
+                @Suppress("DEPRECATION")
+                characteristic.value?.let { onHrValue(it) }
+            }
+        }
+    }
+
+    private fun onHrValue(value: ByteArray) {
+        val sample = HrParser.parse(value) ?: return
+        BridgeState.bpm = sample.bpm
+        sendSample(sample)
+        publishState()
+    }
+
+    private fun handleDisconnect() {
+        closeGatt()
+        BridgeState.bpm = null
+        if (running) {
+            bleState = BleState.SEARCHING
+            scheduleRescan()
+        }
+        publishState()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun closeGatt() {
+        val current = gatt
+        gatt = null
+        if (current != null) {
+            try {
+                current.disconnect()
+            } catch (_: SecurityException) {
+            }
+            current.close()
+        }
+    }
+
+    private fun scheduleRescan() {
+        if (!running) return
+        val delay = bleBackoffMs
+        bleBackoffMs = (bleBackoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+        Log.i(TAG, "Reescaneo BLE en ${delay}ms")
+        handler.postDelayed({ if (running) startScan() }, delay)
+    }
+
+    private fun bluetoothAdapter(): BluetoothAdapter? {
+        val manager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        return manager?.adapter
+    }
+
+    // ------------------------------------------------------------ WebSocket
+
+    private fun connectWebSocket() {
+        wsGeneration++
+        val generation = wsGeneration
+        webSocket?.cancel()
+        webSocket = null
+
+        val url = serverUrl
+        if (url == null) {
+            wsState = WsState.NO_URL
+            publishState()
+            return
+        }
+        val request = try {
+            Request.Builder().url(url).build()
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "URL de servidor inválida: $url", e)
+            wsState = WsState.INVALID_URL
+            publishState()
+            return
+        }
+
+        wsState = WsState.CONNECTING
+        publishState()
+        webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (generation != wsGeneration) return
+                Log.i(TAG, "WebSocket conectado a $url")
+                wsState = WsState.OPEN
+                wsBackoffMs = INITIAL_BACKOFF_MS
+                publishState()
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (generation != wsGeneration) return
+                Log.w(TAG, "WebSocket falló: ${t.message}")
+                scheduleWsReconnect()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (generation != wsGeneration) return
+                Log.i(TAG, "WebSocket cerrado: $code $reason")
+                scheduleWsReconnect()
+            }
+        })
+    }
+
+    private fun scheduleWsReconnect() {
+        if (!running) return
+        wsState = WsState.DOWN
+        publishState()
+        val delay = wsBackoffMs
+        wsBackoffMs = (wsBackoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+        Log.i(TAG, "Reconexión WebSocket en ${delay}ms")
+        handler.postDelayed({
+            if (running && wsState != WsState.OPEN) connectWebSocket()
+        }, delay)
+    }
+
+    private fun sendSample(sample: HrParser.Sample) {
+        val socket = webSocket ?: return
+        if (wsState != WsState.OPEN) return
+        val json = JSONObject()
+            .put("type", "hr")
+            .put("bpm", sample.bpm)
+            .put("ts", System.currentTimeMillis())
+            .put("source", "watch")
+        if (sample.rrMs.isNotEmpty()) {
+            json.put("rr", JSONArray(sample.rrMs))
+        }
+        if (socket.send(json.toString())) {
+            BridgeState.sentCount++
+        }
+    }
+
+    /** Acepta ws://, wss://, http(s):// o solo el host (asume wss://). */
+    private fun normalizeUrl(raw: String): String? {
+        val url = raw.trim()
+        if (url.isEmpty()) return null
+        return when {
+            url.startsWith("ws://") || url.startsWith("wss://") -> url
+            url.startsWith("https://") -> "wss://" + url.removePrefix("https://")
+            url.startsWith("http://") -> "ws://" + url.removePrefix("http://")
+            else -> "wss://$url"
+        }
+    }
+
+    // --------------------------------------------------------- Estado y UI
+
+    private fun statusText(): String = when (bleState) {
+        BleState.BT_OFF -> "Bluetooth apagado"
+        BleState.ERROR -> "Error de Bluetooth (revisa permisos)"
+        BleState.SEARCHING -> "Buscando reloj…"
+        BleState.CONNECTING -> "Conectando al reloj…"
+        BleState.CONNECTED -> when (wsState) {
+            WsState.OPEN -> "Transmitiendo"
+            WsState.NO_URL -> "Reloj conectado · sin servidor (falta URL)"
+            WsState.INVALID_URL -> "Reloj conectado · URL inválida"
+            WsState.CONNECTING, WsState.DOWN ->
+                "Reloj conectado · sin servidor (reintentando)"
+        }
+    }
+
+    private fun publishState() {
+        BridgeState.status = statusText()
+        BridgeState.notifyChanged()
+        if (running) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.notify(NOTIF_ID, buildNotification())
+        }
+    }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notif_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        )
+        getSystemService(NotificationManager::class.java)
+            ?.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val bpmText = BridgeState.bpm?.let { "$it bpm" } ?: "-- bpm"
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_heart)
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText("$bpmText · ${statusText()}")
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun startForegroundWithNotification() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun stopEverything() {
+        running = false
+        handler.removeCallbacksAndMessages(null)
+        stopScan()
+        closeGatt()
+        wsGeneration++
+        webSocket?.close(1000, "detenido por el usuario")
+        webSocket = null
+        wsState = WsState.NO_URL
+        bleState = BleState.SEARCHING
+        bleBackoffMs = INITIAL_BACKOFF_MS
+        wsBackoffMs = INITIAL_BACKOFF_MS
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        BridgeState.reset()
+    }
+
+    companion object {
+        private const val TAG = "HrBridge"
+        private const val CHANNEL_ID = "hr_bridge"
+        private const val NOTIF_ID = 1
+        private const val PREFS = "hr_bridge"
+        private const val KEY_URL = "server_url"
+
+        const val ACTION_STOP = "com.brun3y.hrbridge.ACTION_STOP"
+        const val EXTRA_URL = "extra_url"
+
+        private const val WATCH_NAME_PREFIX = "HUAWEI WATCH HR"
+        private const val FALLBACK_WAIT_MS = 4_000L
+        private const val INITIAL_BACKOFF_MS = 1_000L
+        private const val MAX_BACKOFF_MS = 30_000L
+        private const val SCAN_FAILED_ALREADY_STARTED = 2
+
+        private val HR_SERVICE_UUID: UUID =
+            UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")
+        private val HR_MEASUREMENT_UUID: UUID =
+            UUID.fromString("00002a37-0000-1000-8000-00805f9b34fb")
+        private val CCCD_UUID: UUID =
+            UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    }
+}

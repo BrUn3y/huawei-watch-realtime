@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Puente FC GT6</string>
+    <string name="title">Puente FC — Huawei Watch GT 6 Pro</string>
+    <string name="label_url">URL del servidor (WebSocket)</string>
+    <string name="hint_url">wss://tu-servidor</string>
+    <string name="btn_start">Iniciar</string>
+    <string name="btn_stop">Detener</string>
+    <string name="btn_battery">Permitir ejecución en segundo plano</string>
+    <string name="status_stopped">Detenido</string>
+    <string name="sent_format">Muestras enviadas: %1$d</string>
+    <string name="hint_instructions">Activa en el reloj «Transmisiones de datos de frecuencia cardíaca», pulsa Iniciar y bloquea el celular: el puente sigue leyendo el reloj y subiendo tu FC con la pantalla apagada.</string>
+    <string name="notif_channel_name">Puente de frecuencia cardíaca</string>
+    <string name="notif_title">Puente FC — GT 6 Pro</string>
+</resources>

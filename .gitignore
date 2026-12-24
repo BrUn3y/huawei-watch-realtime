@@ -1,1 +1,8 @@
 node_modules/
+
+# Android (android-bridge/)
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
