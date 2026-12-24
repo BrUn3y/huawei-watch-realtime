@@ -1,0 +1,9 @@
+# Blueprint de Render: New > Blueprint > este repo, y queda desplegado.
+# Plan free: se duerme tras ~15 min sin uso (el primer acceso tarda ~1 min
+# en despertar); suficiente para uso personal. WebSocket soportado.
+services:
+  - type: web
+    name: huawei-watch-realtime
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
