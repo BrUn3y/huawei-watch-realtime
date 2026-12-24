@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Puente del reloj — Huawei Watch GT 6 Pro</title>
+<style>
+  :root { --bg:#0b0e13; --panel:#151a22; --text:#f2f5f9; --muted:#8b96a5; --ok:#35d07f; --warn:#ffb02e; --bad:#ff4747; --accent:#3fa7ff; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         min-height: 100vh; padding: 16px; display: flex; flex-direction: column; gap: 14px; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.15rem; }
+  .panel { background: var(--panel); border-radius: 16px; padding: 18px; }
+  .bpm-wrap { text-align: center; }
+  .bpm { font-size: clamp(5rem, 26vw, 8rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .bpm-unit { color: var(--muted); letter-spacing: .2em; }
+  .status { text-align: center; font-weight: 700; padding: 8px; border-radius: 10px; background: #0e1219; }
+  .status.ok { color: var(--ok); } .status.warn { color: var(--warn); } .status.bad { color: var(--bad); }
+  .row { display: flex; gap: 10px; }
+  button { flex: 1; font-size: 1.05rem; font-weight: 700; padding: 16px; border: 0; border-radius: 12px; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  #connectBtn { background: var(--accent); color: #06121f; }
+  #disconnectBtn { background: #26303e; color: var(--text); }
+  .note { color: var(--muted); font-size: .92rem; line-height: 1.55; }
+  .note b { color: var(--text); }
+  .note li { margin-left: 18px; }
+  #log { font-family: ui-monospace, monospace; font-size: .78rem; color: var(--muted);
+         max-height: 180px; overflow-y: auto; white-space: pre-wrap; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<h1>⌚ Puente del reloj → dashboard</h1>
+
+<section class="panel bpm-wrap">
+  <div id="bpm" class="bpm">--</div>
+  <div class="bpm-unit">BPM</div>
+</section>
+
+<div id="status" class="status warn">Sin conectar</div>
+
+<div class="row">
+  <button id="connectBtn">Conectar reloj</button>
+  <button id="disconnectBtn" disabled>Desconectar</button>
+</div>
+
+<section class="panel note">
+  <b>Antes de conectar:</b>
+  <ul>
+    <li>En el GT 6 Pro activa <b>Ajustes &gt; Transmisiones de datos de frecuencia cardíaca</b> (si ese menú no existe en tu unidad, revisa <code>docs/fase-0-validacion.md</code>).</li>
+    <li>Esta página requiere <b>Chrome</b> (Android o escritorio) y <b>HTTPS o localhost</b>. Web Bluetooth no existe en iPhone/iPad ni en Firefox/Safari.</li>
+    <li>Deja esta pestaña abierta y la pantalla encendida mientras entrenas; el dashboard se ve en <a href="/">la página principal</a> desde cualquier dispositivo.</li>
+  </ul>
+</section>
+
+<section class="panel"><div id="log"></div></section>
+
+<script>
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+function log(text) {
+  const line = `[${new Date().toLocaleTimeString()}] ${text}`;
+  logEl.textContent = line + '\n' + logEl.textContent;
+}
+function setStatus(text, cls) {
+  const el = $('status');
+  el.textContent = text;
+  el.className = 'status ' + (cls || '');
+}
+
+// ---------- WebSocket al servidor (mismo origen) ----------
+let ws = null, wsRetryMs = 1000, sent = 0;
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}`);
+  ws.onopen = () => { wsRetryMs = 1000; log('WebSocket conectado al servidor'); };
+  ws.onclose = () => {
+    log('WebSocket desconectado, reintentando…');
+    setTimeout(connectWs, wsRetryMs);
+    wsRetryMs = Math.min(15000, wsRetryMs * 2);
+  };
+  ws.onerror = () => ws.close();
+}
+connectWs();
+
+function sendSample(sample) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(sample));
+    sent++;
+  }
+}
+
+// ---------- Parseo de Heart Rate Measurement (0x2A37) ----------
+// Formato estándar Bluetooth SIG:
+//   byte 0: flags
+//     bit 0   : formato FC (0 = uint8, 1 = uint16 LE)
+//     bits 1-2: contacto con la piel (2 = sin contacto, 3 = contacto)
+//     bit 3   : viene energía gastada (uint16 LE, kJ)
+//     bit 4   : vienen intervalos RR (uint16 LE c/u, unidades de 1/1024 s)
+//   luego: FC, [energía], [RR...]
+function parseHeartRate(dataView) {
+  const flags = dataView.getUint8(0);
+  let offset = 1;
+  let bpm;
+  if (flags & 0x01) { bpm = dataView.getUint16(offset, true); offset += 2; }
+  else { bpm = dataView.getUint8(offset); offset += 1; }
+
+  const contact = (flags >> 1) & 0x03; // 2 = sin contacto, 3 = contacto
+  if (flags & 0x08) offset += 2;        // energía gastada: se ignora
+
+  const rr = [];
+  if (flags & 0x10) {
+    while (offset + 1 < dataView.byteLength) {
+      rr.push(Math.round(dataView.getUint16(offset, true) * 1000 / 1024)); // -> ms
+      offset += 2;
+    }
+  }
+  return { bpm, contact, rr };
+}
+
+// ---------- Web Bluetooth ----------
+let device = null;
+let characteristic = null;
+let userDisconnected = false;
+
+function onMeasurement(event) {
+  const { bpm, contact, rr } = parseHeartRate(event.target.value);
+  $('bpm').textContent = bpm;
+  if (contact === 2) setStatus('⚠ Sin contacto con la piel — ajusta la correa', 'warn');
+  else setStatus(`Transmitiendo · ${sent} muestras enviadas`, 'ok');
+  const sample = { type: 'hr', bpm, ts: Date.now(), source: 'watch' };
+  if (rr.length) sample.rr = rr;
+  sendSample(sample);
+}
+
+async function connectGatt() {
+  setStatus('Conectando con el reloj…', 'warn');
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService('heart_rate');            // 0x180D
+  characteristic = await service.getCharacteristic('heart_rate_measurement'); // 0x2A37
+  characteristic.addEventListener('characteristicvaluechanged', onMeasurement);
+  await characteristic.startNotifications();
+  $('connectBtn').disabled = true;
+  $('disconnectBtn').disabled = false;
+  setStatus('Conectado · esperando muestras…', 'ok');
+  log(`Notificaciones activas en ${device.name || 'reloj'} (0x180D/0x2A37)`);
+}
+
+function onDisconnected() {
+  $('connectBtn').disabled = false;
+  $('disconnectBtn').disabled = true;
+  if (userDisconnected) {
+    setStatus('Desconectado', 'warn');
+    log('Desconexión manual');
+    return;
+  }
+  setStatus('Se perdió el reloj · reintentando…', 'bad');
+  log('gattserverdisconnected: reintentando conexión automática');
+  // Reconexión al mismo dispositivo sin volver a pedir permiso.
+  let attempts = 0;
+  const retry = async () => {
+    if (userDisconnected || !device) return;
+    try { await connectGatt(); }
+    catch (e) {
+      attempts++;
+      log(`Reconexión fallida (${attempts}): ${e.message}`);
+      if (attempts < 10) setTimeout(retry, 3000);
+      else setStatus('No se pudo reconectar · pulsa Conectar reloj', 'bad');
+    }
+  };
+  setTimeout(retry, 1500);
+}
+
+$('connectBtn').addEventListener('click', async () => {
+  if (!navigator.bluetooth) {
+    setStatus('Este navegador no soporta Web Bluetooth (usa Chrome con HTTPS o localhost)', 'bad');
+    return;
+  }
+  try {
+    userDisconnected = false;
+    if (!device) {
+      setStatus('Buscando reloj con servicio de FC (0x180D)…', 'warn');
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: ['heart_rate'] }],
+      });
+      device.addEventListener('gattserverdisconnected', onDisconnected);
+      log(`Dispositivo elegido: ${device.name || '(sin nombre)'} · ${device.id}`);
+    }
+    await connectGatt();
+  } catch (e) {
+    // El usuario canceló el selector o no apareció ningún reloj emitiendo.
+    setStatus('No se conectó: ' + e.message, 'bad');
+    log('Error al conectar: ' + e.message);
+    log('¿Está activo Ajustes > Transmisiones de datos de frecuencia cardíaca en el reloj?');
+  }
+});
+
+$('disconnectBtn').addEventListener('click', () => {
+  userDisconnected = true;
+  if (device && device.gatt.connected) device.gatt.disconnect();
+  $('bpm').textContent = '--';
+});
+</script>
+</body>
+</html>

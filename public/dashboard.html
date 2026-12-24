@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FC en vivo — Huawei Watch GT 6 Pro</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #151a22; --text: #f2f5f9; --muted: #8b96a5;
+    --z1: #7d8aa0; --z2: #3fa7ff; --z3: #35d07f; --z4: #ffb02e; --z5: #ff4747;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh; padding: 16px; display: flex; flex-direction: column; gap: 14px;
+  }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+  .badge {
+    font-size: .8rem; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+    background: var(--panel); color: var(--muted); border: 1px solid #26303e;
+  }
+  .badge.live { color: #0b0e13; background: var(--z3); border-color: var(--z3); }
+  .badge.stale { color: #0b0e13; background: var(--z4); border-color: var(--z4); }
+  .badge.sim { color: #0b0e13; background: #c792ea; border-color: #c792ea; }
+  .spacer { flex: 1; }
+  label.maxhr { color: var(--muted); font-size: .85rem; }
+  label.maxhr input {
+    width: 64px; background: var(--panel); color: var(--text);
+    border: 1px solid #26303e; border-radius: 8px; padding: 4px 8px; font-size: .9rem;
+  }
+  .main { display: grid; grid-template-columns: minmax(260px, 420px) 1fr; gap: 14px; flex: 1; }
+  @media (max-width: 760px) { .main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border-radius: 16px; padding: 18px; }
+  .bpm-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+  .heart { font-size: 2rem; line-height: 1; color: var(--z5); }
+  .heart.beat { animation: beat .5s ease; }
+  @keyframes beat { 30% { transform: scale(1.35); } }
+  .bpm { font-size: clamp(6rem, 22vw, 11rem); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .bpm-unit { color: var(--muted); font-size: 1.1rem; letter-spacing: .2em; }
+  .zone { margin-top: 10px; font-size: 1.4rem; font-weight: 800; padding: 6px 22px; border-radius: 999px; background: #26303e; }
+  .elapsed { margin-top: 10px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 1.05rem; }
+  .chart-wrap { display: flex; flex-direction: column; }
+  .chart-wrap h2 { font-size: .9rem; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+  canvas { width: 100%; flex: 1; min-height: 220px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px; }
+  .stat { text-align: center; }
+  .stat .v { font-size: 2rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .stat .k { color: var(--muted); font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; }
+  .zones { display: flex; flex-direction: column; gap: 6px; }
+  .zrow { display: grid; grid-template-columns: 92px 1fr 64px; align-items: center; gap: 10px; font-size: .9rem; }
+  .zbar { height: 14px; background: #0e1219; border-radius: 7px; overflow: hidden; }
+  .zfill { height: 100%; width: 0%; transition: width .6s ease; }
+  .ztime { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  footer { color: var(--muted); font-size: .8rem; text-align: center; }
+  footer a { color: var(--z2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>❤️ FC en vivo · Huawei Watch GT 6 Pro</h1>
+  <span id="connBadge" class="badge">conectando…</span>
+  <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
+  <span class="spacer"></span>
+  <label class="maxhr">FC máx
+    <input id="maxHr" type="number" min="120" max="230" step="1"> bpm
+  </label>
+</header>
+
+<div class="main">
+  <section class="panel bpm-wrap">
+    <div id="heart" class="heart">♥</div>
+    <div id="bpm" class="bpm">--</div>
+    <div class="bpm-unit">BPM</div>
+    <div id="zone" class="zone">sin señal</div>
+    <div id="elapsed" class="elapsed">sesión 00:00</div>
+  </section>
+
+  <section class="panel chart-wrap">
+    <h2>Sesión</h2>
+    <canvas id="chart"></canvas>
+  </section>
+</div>
+
+<div class="stats">
+  <section class="panel stat"><div class="v" id="statMin">--</div><div class="k">Mín</div></section>
+  <section class="panel stat"><div class="v" id="statAvg">--</div><div class="k">Promedio</div></section>
+  <section class="panel stat"><div class="v" id="statMax">--</div><div class="k">Máx</div></section>
+</div>
+
+<section class="panel">
+  <div class="zones" id="zones"></div>
+</section>
+
+<footer>Puente del reloj: <a href="/bridge">/bridge</a> · Sin reloj, prueba con <code>npm run simulate</code></footer>
+
+<script>
+'use strict';
+
+// Zonas por % de FC máxima: [nombre, desde%, color]
+const ZONES = [
+  ['Z1 · suave',    0.00, '#7d8aa0'],
+  ['Z2 · base',     0.60, '#3fa7ff'],
+  ['Z3 · aeróbico', 0.70, '#35d07f'],
+  ['Z4 · umbral',   0.80, '#ffb02e'],
+  ['Z5 · máximo',   0.90, '#ff4747'],
+];
+
+const $ = (id) => document.getElementById(id);
+const maxHrInput = $('maxHr');
+maxHrInput.value = localStorage.getItem('maxHr') || 190;
+maxHrInput.addEventListener('change', () => {
+  localStorage.setItem('maxHr', maxHrInput.value);
+  recomputeZones();
+});
+const maxHr = () => Math.min(230, Math.max(120, Number(maxHrInput.value) || 190));
+
+function zoneIndex(bpm) {
+  const pct = bpm / maxHr();
+  let idx = 0;
+  ZONES.forEach((z, i) => { if (pct >= z[1]) idx = i; });
+  return idx;
+}
+
+// --- Estado de la sesión ---
+let samples = [];          // {bpm, ts, source}
+let zoneSeconds = ZONES.map(() => 0);
+let lastSampleAt = 0;      // Date.now() de la última muestra recibida
+let simulated = false;
+
+function addSample(s, { fromHistory = false } = {}) {
+  const prev = samples[samples.length - 1];
+  samples.push(s);
+  if (prev) {
+    const dt = Math.min(10, Math.max(0, (s.ts - prev.ts) / 1000));
+    zoneSeconds[zoneIndex(prev.bpm)] += dt;
+  }
+  if (!fromHistory) {
+    lastSampleAt = Date.now();
+    simulated = s.source === 'simulator';
+    renderLive(s);
+  }
+}
+
+function recomputeZones() {
+  zoneSeconds = ZONES.map(() => 0);
+  for (let i = 1; i < samples.length; i++) {
+    const dt = Math.min(10, Math.max(0, (samples[i].ts - samples[i - 1].ts) / 1000));
+    zoneSeconds[zoneIndex(samples[i - 1].bpm)] += dt;
+  }
+  renderStats(); drawChart();
+  const last = samples[samples.length - 1];
+  if (last) renderLive(last);
+}
+
+// --- Render ---
+function fmtClock(sec) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function renderLive(s) {
+  $('bpm').textContent = s.bpm;
+  const zi = zoneIndex(s.bpm);
+  const zoneEl = $('zone');
+  zoneEl.textContent = ZONES[zi][0];
+  zoneEl.style.background = ZONES[zi][2];
+  zoneEl.style.color = '#0b0e13';
+  $('bpm').style.color = ZONES[zi][2];
+  const heart = $('heart');
+  heart.classList.remove('beat'); void heart.offsetWidth; heart.classList.add('beat');
+  $('simBadge').hidden = !simulated;
+  renderStats(); drawChart();
+}
+
+function renderStats() {
+  if (!samples.length) return;
+  const bpms = samples.map((s) => s.bpm);
+  $('statMin').textContent = Math.min(...bpms);
+  $('statMax').textContent = Math.max(...bpms);
+  $('statAvg').textContent = Math.round(bpms.reduce((a, b) => a + b, 0) / bpms.length);
+  const total = zoneSeconds.reduce((a, b) => a + b, 0) || 1;
+  document.querySelectorAll('.zfill').forEach((el, i) => {
+    el.style.width = (100 * zoneSeconds[i] / total) + '%';
+  });
+  document.querySelectorAll('.ztime').forEach((el, i) => {
+    el.textContent = fmtClock(zoneSeconds[i]);
+  });
+  const span = (samples[samples.length - 1].ts - samples[0].ts) / 1000;
+  $('elapsed').textContent = 'sesión ' + fmtClock(Math.max(0, span));
+}
+
+// Filas de zonas
+$('zones').innerHTML = ZONES.map((z, i) => `
+  <div class="zrow">
+    <span style="color:${z[2]};font-weight:700">${z[0]}</span>
+    <div class="zbar"><div class="zfill" style="background:${z[2]}"></div></div>
+    <span class="ztime">00:00</span>
+  </div>`).join('');
+
+// --- Gráfica (canvas propio, sin librerías) ---
+const canvas = $('chart');
+function drawChart() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (samples.length < 2) {
+    ctx.fillStyle = '#8b96a5'; ctx.font = '15px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('Esperando muestras… conecta el puente o corre el simulador', w / 2, h / 2);
+    return;
+  }
+  const padL = 38, padR = 10, padT = 10, padB = 22;
+  const t0 = samples[0].ts, t1 = Math.max(samples[samples.length - 1].ts, t0 + 60000);
+  const yMax = Math.max(maxHr(), Math.max(...samples.map((s) => s.bpm)) + 5);
+  const yMin = 40;
+  const X = (ts) => padL + (w - padL - padR) * (ts - t0) / (t1 - t0);
+  const Y = (bpm) => padT + (h - padT - padB) * (1 - (bpm - yMin) / (yMax - yMin));
+
+  // Bandas de zona
+  ZONES.forEach((z, i) => {
+    const from = Math.max(yMin, z[1] * maxHr());
+    const to = i + 1 < ZONES.length ? ZONES[i + 1][1] * maxHr() : yMax;
+    if (to <= yMin) return;
+    ctx.fillStyle = z[2] + '22';
+    ctx.fillRect(padL, Y(Math.min(to, yMax)), w - padL - padR, Y(from) - Y(Math.min(to, yMax)));
+  });
+  // Eje Y
+  ctx.fillStyle = '#8b96a5'; ctx.font = '11px system-ui'; ctx.textAlign = 'right';
+  for (let bpm = 60; bpm <= yMax; bpm += 30) ctx.fillText(bpm, padL - 6, Y(bpm) + 4);
+  // Eje X (minutos desde el inicio)
+  ctx.textAlign = 'center';
+  const totalMin = (t1 - t0) / 60000;
+  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : 2;
+  for (let m = 0; m <= totalMin; m += stepMin) {
+    ctx.fillText(m + 'm', X(t0 + m * 60000), h - 6);
+  }
+  // Línea de FC, coloreada por zona
+  ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
+  for (let i = 1; i < samples.length; i++) {
+    ctx.strokeStyle = ZONES[zoneIndex(samples[i].bpm)][2];
+    ctx.beginPath();
+    ctx.moveTo(X(samples[i - 1].ts), Y(samples[i - 1].bpm));
+    ctx.lineTo(X(samples[i].ts), Y(samples[i].bpm));
+    ctx.stroke();
+  }
+  // Punto actual
+  const last = samples[samples.length - 1];
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(X(last.ts), Y(last.bpm), 4, 0, Math.PI * 2); ctx.fill();
+}
+window.addEventListener('resize', drawChart);
+
+// --- WebSocket con reconexión automática ---
+let ws = null, retryMs = 1000;
+function setBadge(text, cls) {
+  const b = $('connBadge');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}`);
+  ws.onopen = () => { retryMs = 1000; setBadge('conectado · esperando señal', ''); };
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'history') {
+      samples = []; zoneSeconds = ZONES.map(() => 0);
+      msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
+      const last = samples[samples.length - 1];
+      if (last) {
+        simulated = last.source === 'simulator';
+        lastSampleAt = Date.now();
+        renderLive(last);
+      } else { drawChart(); }
+    } else if (msg.type === 'hr') {
+      addSample(msg);
+    }
+  };
+  ws.onclose = () => {
+    setBadge('desconectado · reintentando…', 'stale');
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(15000, retryMs * 2);
+  };
+  ws.onerror = () => ws.close();
+}
+connect();
+
+// Estado "en vivo / sin señal" según frescura de la última muestra
+setInterval(() => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  const age = Date.now() - lastSampleAt;
+  if (lastSampleAt && age < 6000) setBadge(simulated ? 'en vivo (simulador)' : '● EN VIVO', 'live');
+  else if (lastSampleAt) setBadge('sin señal hace ' + Math.round(age / 1000) + ' s', 'stale');
+  else setBadge('conectado · esperando señal', '');
+}, 1000);
+
+drawChart();
+</script>
+</body>
+</html>
