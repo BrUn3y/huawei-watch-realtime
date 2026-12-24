@@ -16,17 +16,17 @@
   body {
     background: var(--bg); color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    padding: 12px; display: flex; flex-direction: column; gap: 12px;
-    background-image: radial-gradient(ellipse 80% 55% at 50% -10%,
-      color-mix(in srgb, var(--zone-color) 14%, transparent), transparent 70%);
+    padding: 10px; display: flex; flex-direction: column; gap: 10px;
+    background-image: radial-gradient(ellipse 90% 60% at 50% -10%,
+      color-mix(in srgb, var(--zone-color) 16%, transparent), transparent 70%);
   }
   @media (min-width: 1024px) {
     body { height: 100dvh; overflow: hidden; }
   }
-  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  header h1 { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: .95rem; font-weight: 600; color: var(--muted); }
   .badge {
-    font-size: .8rem; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+    font-size: .78rem; font-weight: 700; padding: 4px 12px; border-radius: 999px;
     background: var(--panel); color: var(--muted); border: 1px solid var(--panel-edge);
   }
   .badge.live { color: #000; background: var(--z3); border-color: var(--z3);
@@ -40,62 +40,71 @@
   }
   .settings-btn:hover { color: var(--text); border-color: var(--zone-color); }
 
-  /* Layout principal: tarjetas alrededor de la gráfica */
-  .layout {
-    flex: 1; min-height: 0; display: grid; gap: 12px;
-    grid-template-columns: 330px 1fr 308px;
-    grid-template-rows: minmax(0, 1fr) auto;
-    grid-template-areas: "bpm chart cards" "zones zones zones";
-  }
+  /* HERO: la gráfica del historial manda (~70% del alto); BPM superpuesto.
+     Métricas y zonas quedan en franjas compactas abajo. */
   .panel {
     background: var(--panel); border: 1px solid var(--panel-edge);
-    border-radius: 16px; padding: 16px; min-height: 0;
+    border-radius: 16px; min-height: 0;
     animation: rise .7s cubic-bezier(.2,.8,.25,1) both;
   }
   @keyframes rise {
     from { opacity: 0; transform: translateY(16px); }
     to   { opacity: 1; transform: none; }
   }
-  .bpm-panel { grid-area: bpm; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 4px; overflow: hidden; }
-  .chart-panel { grid-area: chart; display: flex; flex-direction: column; animation-delay: .08s; }
-  .cards { grid-area: cards; display: grid; grid-template-columns: 1fr 1fr;
-    gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
-  .cards::-webkit-scrollbar { display: none; }
-  .zones-panel { grid-area: zones; animation-delay: .16s; padding: 12px 16px; }
-
-  @media (max-width: 1023px) {
-    .layout { grid-template-columns: 1fr; grid-template-rows: none;
-      grid-template-areas: "bpm" "chart" "cards" "zones"; }
-    .chart-panel { height: 42vh; }
-    .cards { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); overflow: visible; }
+  .hero {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    overflow: hidden; position: relative;
+    border-color: color-mix(in srgb, var(--zone-color) 35%, var(--panel-edge));
+    box-shadow: 0 0 42px color-mix(in srgb, var(--zone-color) 16%, transparent);
+  }
+  .chart-wrap { position: relative; flex: 1; min-height: 0; }
+  .chart-wrap::before { /* velo oscuro tras el BPM para leerlo de lejos */
+    content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background:
+      radial-gradient(ellipse 46% 52% at 12% 8%, rgba(0,0,0,.72), transparent 70%),
+      linear-gradient(to bottom, rgba(0,0,0,.35), transparent 26%);
+  }
+  #chart { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .chart-caption {
+    position: absolute; left: 16px; bottom: 8px; z-index: 2; pointer-events: none;
+    color: var(--muted); font-size: .7rem; letter-spacing: .16em; text-transform: uppercase;
   }
 
-  /* BPM gigante + latido */
-  .heart { font-size: 2rem; line-height: 1; color: var(--zone-color);
-    filter: drop-shadow(0 0 10px var(--zone-color)); will-change: transform; }
+  /* BPM gigante protagonista, integrado sobre la gráfica */
+  .bpm-overlay {
+    position: absolute; top: 10px; left: 18px; z-index: 2; pointer-events: none;
+  }
+  .bpm-row { display: flex; align-items: center; gap: 14px; }
+  .heart { font-size: clamp(2.2rem, 4.5vw, 3.6rem); line-height: 1; color: var(--zone-color);
+    filter: drop-shadow(0 0 14px var(--zone-color)); will-change: transform; }
   .bpm {
-    font-size: clamp(5.5rem, 13vw, 10rem); font-weight: 800; line-height: 1;
+    font-size: clamp(6rem, 15vw, 13rem); font-weight: 800; line-height: .95;
     font-variant-numeric: tabular-nums; color: var(--zone-color);
-    text-shadow: 0 0 26px color-mix(in srgb, var(--zone-color) 75%, transparent),
-                 0 0 70px color-mix(in srgb, var(--zone-color) 40%, transparent);
+    text-shadow: 0 0 30px color-mix(in srgb, var(--zone-color) 85%, transparent),
+                 0 0 90px color-mix(in srgb, var(--zone-color) 45%, transparent),
+                 0 2px 18px rgba(0,0,0,.8);
     will-change: transform;
   }
-  .bpm-unit { color: var(--muted); font-size: 1rem; letter-spacing: .35em; }
+  .bpm-unit { color: var(--text); font-size: 1.05rem; font-weight: 700; letter-spacing: .35em;
+    text-shadow: 0 1px 10px rgba(0,0,0,.9); }
+  .bpm-meta { display: flex; align-items: center; gap: 14px; margin-top: 6px; flex-wrap: wrap; }
   .zone {
-    margin-top: 8px; font-size: 1.25rem; font-weight: 800; padding: 5px 20px;
+    font-size: 1.15rem; font-weight: 800; padding: 5px 20px;
     border-radius: 999px; background: var(--zone-color); color: #000;
-    box-shadow: 0 0 20px color-mix(in srgb, var(--zone-color) 65%, transparent);
+    box-shadow: 0 0 22px color-mix(in srgb, var(--zone-color) 70%, transparent);
   }
-  .trend { margin-top: 8px; font-size: 1rem; font-weight: 700;
-    font-variant-numeric: tabular-nums; color: var(--muted); min-height: 1.2em; }
+  .trend { font-size: 1rem; font-weight: 700;
+    font-variant-numeric: tabular-nums; color: var(--muted); min-height: 1.2em;
+    text-shadow: 0 1px 10px rgba(0,0,0,.9); }
   .trend.up { color: var(--z5); } .trend.down { color: var(--z3); }
-  .elapsed { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 1rem; }
+  .elapsed { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .95rem;
+    text-shadow: 0 1px 10px rgba(0,0,0,.9); }
 
-  /* Gauge circular %FCmáx */
-  .gauge-wrap { position: relative; width: 148px; height: 148px; margin-top: 10px; }
+  /* Gauge %FCmáx reducido, esquina superior derecha de la gráfica */
+  .gauge-wrap { position: absolute; top: 14px; right: 16px; z-index: 2;
+    width: 104px; height: 104px; pointer-events: none; }
   .gauge-wrap svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-  .gauge-track { fill: none; stroke: #161d28; stroke-width: 11; }
+  .gauge-track { fill: none; stroke: rgba(22,29,40,.85); stroke-width: 11; }
   .gauge-arc {
     fill: none; stroke: var(--zone-color); stroke-width: 11; stroke-linecap: round;
     filter: drop-shadow(0 0 7px var(--zone-color));
@@ -104,39 +113,49 @@
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 0;
   }
-  .gauge-pct { font-size: 1.9rem; font-weight: 800; font-variant-numeric: tabular-nums;
+  .gauge-pct { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums;
     color: var(--zone-color); text-shadow: 0 0 16px color-mix(in srgb, var(--zone-color) 70%, transparent); }
-  .gauge-label { color: var(--muted); font-size: .68rem; letter-spacing: .18em; }
+  .gauge-label { color: var(--muted); font-size: .58rem; letter-spacing: .16em; }
 
-  /* Gráfica principal + sparkline */
-  .chart-panel h2 { font-size: .88rem; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
-  #chart { width: 100%; flex: 1; min-height: 180px; }
-  .spark-label { color: var(--muted); font-size: .7rem; letter-spacing: .14em; margin-top: 8px; }
-  #spark { width: 100%; height: 44px; }
+  /* Sparkline: franja fina de historial completo bajo la gráfica */
+  .spark-strip { display: flex; align-items: center; gap: 12px; padding: 4px 14px 8px; }
+  .spark-label { color: var(--muted); font-size: .62rem; letter-spacing: .14em;
+    white-space: nowrap; }
+  #spark { flex: 1; height: 34px; min-width: 0; }
 
-  /* Tarjetas de métricas */
+  /* Franja inferior compacta: métricas secundarias + zonas */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+    gap: 8px; }
   .stat {
-    background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 14px;
-    padding: 12px 10px; text-align: center; align-self: start;
+    background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 12px;
+    padding: 8px 6px; text-align: center;
     animation: rise .7s cubic-bezier(.2,.8,.25,1) both;
   }
-  .stat .v { font-size: 1.55rem; font-weight: 800; font-variant-numeric: tabular-nums;
-    text-shadow: 0 0 14px rgba(255,255,255,.14); white-space: nowrap; }
-  .stat .k { color: var(--muted); font-size: .68rem; letter-spacing: .1em;
-    text-transform: uppercase; margin-top: 3px; }
+  .stat .v { font-size: 1.12rem; font-weight: 800; font-variant-numeric: tabular-nums;
+    white-space: nowrap; }
+  .stat .k { color: var(--muted); font-size: .6rem; letter-spacing: .08em;
+    text-transform: uppercase; margin-top: 2px; }
   .stat.hot .v { color: var(--zone-color);
-    text-shadow: 0 0 16px color-mix(in srgb, var(--zone-color) 65%, transparent); }
+    text-shadow: 0 0 12px color-mix(in srgb, var(--zone-color) 55%, transparent); }
 
-  /* Barras de tiempo en zona */
+  .zones-panel { padding: 8px 14px; animation-delay: .16s; }
   .zones { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
-  @media (max-width: 700px) { .zones { grid-template-columns: 1fr; gap: 7px; } }
-  .zrow { display: flex; flex-direction: column; gap: 5px; font-size: .85rem; }
+  .zrow { display: flex; flex-direction: column; gap: 4px; font-size: .78rem; }
   .zhead { display: flex; justify-content: space-between; align-items: baseline; }
   .zname { font-weight: 700; }
   .ztime { font-variant-numeric: tabular-nums; color: var(--muted); }
-  .zbar { height: 12px; background: #0e1219; border-radius: 6px; overflow: hidden; }
-  .zfill { height: 100%; width: 0%; border-radius: 6px;
+  .zbar { height: 8px; background: #0e1219; border-radius: 5px; overflow: hidden; }
+  .zfill { height: 100%; width: 0%; border-radius: 5px;
     transition: width .8s cubic-bezier(.2,.8,.25,1); }
+
+  @media (max-width: 1023px) {
+    .hero { flex: none; height: 64dvh; min-height: 440px; }
+    .bpm { font-size: clamp(4.6rem, 24vw, 8rem); }
+    .gauge-wrap { width: 84px; height: 84px; }
+    .gauge-pct { font-size: 1.1rem; }
+    .cards { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
+  }
+  @media (max-width: 700px) { .zones { grid-template-columns: 1fr; gap: 6px; } }
 
   /* Ajustes: panel flotante colapsable */
   .settings-overlay {
@@ -179,13 +198,21 @@
   <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
 
-<div class="layout">
-  <section class="panel bpm-panel">
-    <div id="heart" class="heart">♥</div>
-    <div id="bpm" class="bpm">--</div>
-    <div class="bpm-unit">BPM</div>
-    <div id="zone" class="zone">sin señal</div>
-    <div id="trend" class="trend"></div>
+<section class="panel hero">
+  <div class="chart-wrap">
+    <canvas id="chart"></canvas>
+    <div class="bpm-overlay">
+      <div class="bpm-row">
+        <div id="heart" class="heart">♥</div>
+        <div id="bpm" class="bpm">--</div>
+        <div class="bpm-unit">BPM</div>
+      </div>
+      <div class="bpm-meta">
+        <div id="zone" class="zone">sin señal</div>
+        <div id="trend" class="trend"></div>
+        <div id="elapsed" class="elapsed">sesión 00:00</div>
+      </div>
+    </div>
     <div class="gauge-wrap" aria-hidden="true">
       <svg viewBox="0 0 140 140">
         <circle class="gauge-track" cx="70" cy="70" r="58"></circle>
@@ -196,22 +223,19 @@
         <div class="gauge-label">% FC MÁX</div>
       </div>
     </div>
-    <div id="elapsed" class="elapsed">sesión 00:00</div>
-  </section>
-
-  <section class="panel chart-panel">
-    <h2>Sesión en vivo</h2>
-    <canvas id="chart"></canvas>
-    <div class="spark-label">HISTORIAL COMPLETO</div>
+    <div class="chart-caption">Historial en vivo · últimos 10 min</div>
+  </div>
+  <div class="spark-strip">
+    <span class="spark-label">SESIÓN COMPLETA</span>
     <canvas id="spark"></canvas>
-  </section>
+  </div>
+</section>
 
-  <div class="cards" id="cards"></div>
+<div class="cards" id="cards"></div>
 
-  <section class="panel zones-panel">
-    <div class="zones" id="zones"></div>
-  </section>
-</div>
+<section class="panel zones-panel">
+  <div class="zones" id="zones"></div>
+</section>
 
 <footer>Puente del reloj: <a href="/bridge">/bridge</a> · Sin reloj, prueba con <code>npm run simulate</code></footer>
 
@@ -545,9 +569,11 @@ let samples = [];          // {bpm, ts, source} para gráfica/sparkline/tendenci
 let lastSampleAt = 0;
 let simulated = false;
 let chartDirty = true, sparkDirty = true;
+let sessionMaxBpm = 0;
 
 function addSample(s, { fromHistory = false } = {}) {
   samples.push(s);
+  if (s.bpm > sessionMaxBpm) sessionMaxBpm = s.bpm;
   engine.add(s.bpm, s.ts);
   chartDirty = true; sparkDirty = true;
   if (!fromHistory) {
@@ -655,7 +681,7 @@ function animate(now) {
 
     // Borde derecho de la gráfica: desplazamiento suave
     viewEnd = viewEnd == null ? last.ts : viewEnd + (last.ts - viewEnd) * lerpK;
-    if (Math.abs(last.ts - viewEnd) > 30) chartDirty = true;
+    chartDirty = true; // punta pulsante + desplazamiento suave
   }
 
   // Gauge %FCmáx
@@ -720,12 +746,12 @@ function drawChart() {
     ctx.fillText('Esperando muestras… conecta el puente o corre el simulador', w / 2, h / 2);
     return;
   }
-  const padL = 40, padR = 12, padT = 12, padB = 24;
-  const WINDOW_MS = 5 * 60000; // ventana móvil de 5 min (o la sesión si es menor)
+  const padL = 44, padR = 58, padT = 16, padB = 26;
+  const WINDOW_MS = 10 * 60000; // ventana móvil de 10 min (o la sesión si es menor)
   const t1 = Math.max(viewEnd ?? samples[samples.length - 1].ts,
                       samples[0].ts + 60000);
   const t0 = Math.max(samples[0].ts, t1 - WINDOW_MS);
-  const yMax = Math.max(maxHr(), Math.max(...samples.map((s) => s.bpm)) + 5);
+  const yMax = Math.max(maxHr(), sessionMaxBpm + 5);
   const yMin = 40;
   const X = (ts) => padL + (w - padL - padR) * (ts - t0) / (t1 - t0);
   const Y = (bpm) => padT + (h - padT - padB) * (1 - (bpm - yMin) / (yMax - yMin));
@@ -744,7 +770,7 @@ function drawChart() {
   for (let bpm = 60; bpm <= yMax; bpm += 30) ctx.fillText(bpm, padL - 6, Y(bpm) + 4);
   ctx.textAlign = 'center';
   const totalMin = (t1 - t0) / 60000;
-  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : 1;
+  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : totalMin > 6 ? 2 : 1;
   const startMin = Math.ceil((t0 - samples[0].ts) / 60000 / stepMin) * stepMin;
   for (let m = startMin; samples[0].ts + m * 60000 <= t1; m += stepMin) {
     ctx.fillText(m + 'm', X(samples[0].ts + m * 60000), h - 7);
@@ -788,24 +814,44 @@ function drawChart() {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   tracePath();
   ctx.strokeStyle = grad;
-  ctx.globalAlpha = 0.35;
-  ctx.lineWidth = 9;
+  ctx.globalAlpha = 0.38;
+  ctx.lineWidth = 14;
   ctx.shadowColor = zc;
-  ctx.shadowBlur = 22;
+  ctx.shadowBlur = 28;
   ctx.stroke();
   ctx.globalAlpha = 1;
   tracePath();
-  ctx.lineWidth = 3;
-  ctx.shadowBlur = 12;
+  ctx.lineWidth = 4;
+  ctx.shadowBlur = 16;
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Punto actual pulsante
+  // Punta actual: línea guía, punto pulsante y etiqueta con el BPM
   const last = visible[visible.length - 1];
+  const lx = X(last.ts), ly = Y(last.bpm);
+  ctx.strokeStyle = zc.replace('rgb', 'rgba').replace(')', ',0.35)');
+  ctx.lineWidth = 1; ctx.setLineDash([5, 6]);
+  ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(lx, ly); ctx.stroke();
+  ctx.setLineDash([]);
+  const pulse = Math.exp(-beatPhase * 6);
+  ctx.strokeStyle = zc; ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.55 * pulse;
+  ctx.beginPath(); ctx.arc(lx, ly, 9 + 13 * (1 - pulse), 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1;
   ctx.fillStyle = '#fff';
-  ctx.shadowColor = zc; ctx.shadowBlur = 16;
-  ctx.beginPath(); ctx.arc(X(last.ts), Y(last.bpm), 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowColor = zc; ctx.shadowBlur = 20;
+  ctx.beginPath(); ctx.arc(lx, ly, 5.5 + 2.5 * pulse, 0, Math.PI * 2); ctx.fill();
   ctx.shadowBlur = 0;
+  const label = String(last.bpm);
+  ctx.font = '800 17px system-ui';
+  const tw = ctx.measureText(label).width;
+  const bx = Math.min(w - tw - 22, lx + 12);
+  const by = Math.max(6, Math.min(h - padB - 30, ly - 15));
+  ctx.fillStyle = 'rgba(0,0,0,.78)';
+  ctx.strokeStyle = zc; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(bx, by, tw + 16, 30, 9); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = zc; ctx.textAlign = 'center';
+  ctx.fillText(label, bx + (tw + 16) / 2, by + 21);
 }
 
 // Sparkline: historial completo de la sesión en miniatura
@@ -817,7 +863,7 @@ function drawSpark() {
   if (samples.length < 2) return;
   const t0 = samples[0].ts;
   const t1 = Math.max(samples[samples.length - 1].ts, t0 + 60000);
-  const yMax = Math.max(maxHr(), Math.max(...samples.map((s) => s.bpm)) + 5);
+  const yMax = Math.max(maxHr(), sessionMaxBpm + 5);
   const yMin = 40;
   const X = (ts) => 2 + (w - 4) * (ts - t0) / (t1 - t0);
   const Y = (bpm) => 3 + (h - 6) * (1 - (bpm - yMin) / (yMax - yMin));
@@ -853,7 +899,7 @@ function connect() {
   ws.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'history') {
-      samples = []; engine.reset();
+      samples = []; engine.reset(); sessionMaxBpm = 0;
       shownBpm = null; viewEnd = null; gaugeShown = null;
       msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
       const last = samples[samples.length - 1];
