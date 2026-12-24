@@ -1,5 +1,18 @@
 # Fase 0 — Validación: ¿tu GT 6 Pro transmite la FC por Bluetooth?
 
+> ✅ **Resultado (24 de diciembre de 2026): SÍ.** En el GT 6 Pro de Bruney el
+> menú existe (se encontró recorriendo Ajustes; la opción vive en el reloj,
+> no en la app Huawei Health del celular). Al habilitarla, el reloj muestra
+> la FC en vivo (70 bpm) con un botón "Hacer ejercicio" y se anuncia por BLE
+> como **`HUAWEI WATCH HR-C1C`**. Con nRF Connect se confirmó el servicio
+> **Heart Rate (`0x180D`)** con **Heart Rate Measurement (`0x2A37`, NOTIFY)**
+> entregando valores (64 bpm en reposo, "Contact is Detected") y **Body
+> Sensor Location (`0x2A38`) = Wrist**. El valor no incluyó intervalos RR.
+> Servicios adicionales vistos: Battery (`0x180F`) y tres desconocidos
+> (`0x3802`, `0xFE86`, `cc353442-be58-4ea2-876e-11d8d6976366`).
+> El MVP por BLE es viable tal cual. La guía original queda abajo como
+> referencia para repetir la comprobación.
+
 Todo el MVP depende de una sola cosa: que tu Huawei Watch GT 6 Pro tenga
 **HR Data Broadcasts** (transmisión de frecuencia cardíaca por Bluetooth LE
 estándar, servicio `0x180D`). Huawei lo anuncia para ciclocomputador y está

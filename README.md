@@ -6,11 +6,13 @@ Pro mientras entrenas: el reloj transmite por Bluetooth LE estándar
 sube por WebSocket a un servidor ligero, y el dashboard lo muestra en grande
 con gráfica y zonas, desde cualquier pantalla.
 
-> ⚠️ **Fase 0 primero:** el broadcast BLE está confirmado en GT 3/GT 5 pero
-> **no públicamente en el GT 6 Pro**. Antes de nada, comprueba si tu unidad
-> tiene *Ajustes > Transmisiones de datos de frecuencia cardíaca* siguiendo
-> [`docs/fase-0-validacion.md`](docs/fase-0-validacion.md). El MVP se puede
-> probar completo sin reloj, con el simulador incluido.
+> ✅ **Fase 0 validada (24 dic 2026):** el GT 6 Pro de Bruney sí tiene
+> *Transmisiones de datos de frecuencia cardíaca*. Al activarla se anuncia
+> como `HUAWEI WATCH HR-C1C` y expone el servicio estándar Heart Rate
+> (`0x180D`) con `0x2A37` en NOTIFY, confirmado con nRF Connect (64 bpm en
+> reposo, contacto detectado, sin intervalos RR en el valor). Detalle en
+> [`docs/fase-0-validacion.md`](docs/fase-0-validacion.md). El MVP también se
+> puede probar completo sin reloj, con el simulador incluido.
 
 ## Código MVP
 
