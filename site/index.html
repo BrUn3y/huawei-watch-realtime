@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Huawei Watch GT 6 Pro Realtime — Live Heart Rate Dashboard</title>
+  <meta name="description" content="Stream live heart rate from a Huawei Watch GT 6 Pro over standard Bluetooth LE (0x180D) via Web Bluetooth or Android foreground service to a neon real-time web dashboard.">
+  <meta property="og:title" content="Huawei Watch GT 6 Pro Realtime">
+  <meta property="og:description" content="Real-time BLE heart rate streaming, WebSocket relay server, Android background bridge, and neon zone dashboard.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0d12'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%2335d07f'%3E%E2%99%A5%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <span id="brandHeart" class="brand-heart" aria-hidden="true">♥</span>
+        <span>huawei-watch-realtime</span>
+        <span class="brand-sub">· GT 6 Pro</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#hardware">Hardware</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#metrics">Metrics</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="#structure">Repository</a>
+      </nav>
+      <span class="spacer"></span>
+      <span class="badge live">BLE 0x180D VALIDATED</span>
+      <a class="header-cta" href="https://github.com/BrUn3y/huawei-watch-realtime" target="_blank" rel="noopener noreferrer">
+        GitHub Repo ↗
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero + Live Interactive Preview -->
+    <section class="hero-section container">
+      <div class="hero-top reveal">
+        <div class="hero-kicker">
+          <span>Open-Source MVP</span>
+          <code>BrUn3y/huawei-watch-realtime</code>
+        </div>
+        <h1 class="hero-title">Live heart rate from your Huawei Watch GT 6 Pro, on any screen.</h1>
+        <p class="hero-subtitle">
+          Broadcast your wrist heart rate over standard Bluetooth LE (<code>0x180D</code> / <code>0x2A37</code>),
+          relay it through a lightweight Node.js WebSocket server from Chrome or the background Android bridge app,
+          and watch your session unfold on a full-screen neon dashboard with live zones and computed metrics.
+        </p>
+        <div class="hero-actions">
+          <a id="ctaRepo" class="btn btn-primary" href="https://github.com/BrUn3y/huawei-watch-realtime" target="_blank" rel="noopener noreferrer">
+            View on GitHub ↗
+          </a>
+          <a id="ctaQuickstart" class="btn btn-secondary" href="#quickstart">
+            Run Locally
+          </a>
+          <a id="ctaAndroid" class="btn btn-secondary" href="https://github.com/BrUn3y/huawei-watch-realtime/actions/workflows/build-apk.yml" target="_blank" rel="noopener noreferrer">
+            Android Bridge APK
+          </a>
+        </div>
+      </div>
+
+      <!-- Simulated Dashboard Preview -->
+      <div class="panel preview-panel reveal" style="animation-delay: 0.08s">
+        <div class="preview-bar">
+          <span class="badge sim">INTERACTIVE PREVIEW</span>
+          <span class="preview-label">Simulated session matching <code>public/dashboard.html</code></span>
+          <span class="spacer"></span>
+          <div id="zoneControls" class="zone-controls" aria-label="Select simulated heart rate zone"></div>
+          <button id="demoToggle" class="toggle-btn" type="button">⏸ Pause</button>
+        </div>
+
+        <div class="chart-wrap">
+          <canvas id="demoChart" aria-label="Simulated real-time heart rate chart"></canvas>
+          <div class="bpm-overlay">
+            <div class="bpm-row">
+              <div id="demoHeart" class="heart" aria-hidden="true">♥</div>
+              <div id="demoBpm" class="bpm">--</div>
+              <div class="bpm-unit">BPM</div>
+            </div>
+            <div class="bpm-meta">
+              <div id="demoZone" class="zone-pill">Z3 · Aerobic</div>
+              <div id="demoTrend" class="trend"></div>
+              <div id="demoElapsed" class="elapsed">session 07:00</div>
+            </div>
+          </div>
+
+          <div class="gauge-wrap" aria-hidden="true">
+            <svg viewBox="0 0 140 140">
+              <circle class="gauge-track" cx="70" cy="70" r="58"></circle>
+              <circle id="demoGaugeArc" class="gauge-arc" cx="70" cy="70" r="58"></circle>
+            </svg>
+            <div class="gauge-center">
+              <div id="demoGaugePct" class="gauge-pct">—</div>
+              <div class="gauge-label">% MAX HR</div>
+            </div>
+          </div>
+          <div class="chart-caption">Live history · rolling 10 min · tap Z1–Z5 above to shift intensity</div>
+        </div>
+
+        <div class="spark-strip">
+          <span class="spark-label">FULL SESSION</span>
+          <canvas id="demoSpark" aria-label="Full session sparkline"></canvas>
+        </div>
+      </div>
+
+      <div id="demoCards" class="preview-cards reveal" style="animation-delay: 0.14s"></div>
+
+      <div class="panel zones-panel reveal" style="animation-delay: 0.18s">
+        <div id="demoZones" class="zones-grid"></div>
+      </div>
+    </section>
+
+    <!-- Phase 0 Hardware Validation -->
+    <section id="hardware" class="section container">
+      <div class="section-header">
+        <div class="section-eyebrow">Phase 0 Validated · Dec 24, 2026</div>
+        <h2 class="section-title">Confirmed on real Huawei Watch GT 6 Pro hardware</h2>
+        <p class="section-desc">
+          Enabling <em>HR Data Broadcasts</em> directly in the watch Settings exposes standard BLE Heart Rate notifications
+          compatible with Web Bluetooth and native Android scanning — no proprietary SDK required.
+          Read the full field notes in
+          <a href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/docs/fase-0-validacion.md" target="_blank" rel="noopener noreferrer"><code>docs/fase-0-validacion.md</code></a>.
+        </p>
+      </div>
+
+      <div class="validation-grid">
+        <article class="panel val-card">
+          <div class="val-label">Advertised Name</div>
+          <div class="val-value"><code>HUAWEI WATCH HR-C1C</code></div>
+          <div class="val-note">Broadcast screen lives in watch Settings, not the phone app.</div>
+        </article>
+        <article class="panel val-card">
+          <div class="val-label">GATT Service &amp; Characteristic</div>
+          <div class="val-value"><code>0x180D</code> / <code>0x2A37</code></div>
+          <div class="val-note">Standard Heart Rate Measurement with NOTIFY (~1 sample/s).</div>
+        </article>
+        <article class="panel val-card">
+          <div class="val-label">Sensor Location</div>
+          <div class="val-value"><code>0x2A38</code> = Wrist</div>
+          <div class="val-note">Verified with nRF Connect (contact detected, 64 bpm resting).</div>
+        </article>
+        <article class="panel val-card">
+          <div class="val-label">RR Intervals</div>
+          <div class="val-value">Not emitted</div>
+          <div class="val-note">BPM-only stream on tested firmware; no HRV without RR data.</div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture" class="section container">
+      <div class="section-header">
+        <div class="section-eyebrow">End-to-End Pipeline</div>
+        <h2 class="section-title">How the real-time stream works</h2>
+        <p class="section-desc">
+          Zero database, single-dependency relay server (<code>ws</code>), and two interchangeable bridges so you can train with a laptop or with your phone locked in your pocket.
+        </p>
+      </div>
+
+      <div class="arch-flow">
+        <div class="panel arch-node">
+          <span class="arch-step">01 · Sensor</span>
+          <h3>Huawei Watch GT 6 Pro</h3>
+          <p>Runs native <em>HR Data Broadcasts</em> over Bluetooth Low Energy with contact detection.</p>
+          <span class="arch-tag">BLE · 0x180D / 0x2A37</span>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="panel arch-node">
+          <span class="arch-step">02 · Bridge</span>
+          <h3>Chrome or Android App</h3>
+          <p>Subscribes to BLE notifications and forwards every BPM sample with automatic reconnection.</p>
+          <span class="arch-tag">bridge.html · android-bridge/</span>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="panel arch-node">
+          <span class="arch-step">03 · Relay</span>
+          <h3>Node.js Server</h3>
+          <p>Serves static files, exposes <code>/health</code>, and keeps ~2 h (7,200 samples) in memory.</p>
+          <span class="arch-tag">server/server.js · ws</span>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <div class="panel arch-node">
+          <span class="arch-step">04 · Display</span>
+          <h3>Neon Web Dashboard</h3>
+          <p>Full-screen animated BPM, rolling 10 min glow chart, sparkline, gauge, and zone bars.</p>
+          <span class="arch-tag">public/dashboard.html</span>
+        </div>
+      </div>
+
+      <div class="two-col" style="margin-top: 14px">
+        <article class="panel info-card">
+          <h3>Web Bluetooth Bridge (<code>public/bridge.html</code>)</h3>
+          <p>Zero-install bridge running directly in Chrome or Edge on desktop and Android.</p>
+          <ul class="info-list">
+            <li>Requires HTTPS or <code>localhost</code> (standard Web Bluetooth requirement).</li>
+            <li>Keep the browser tab open during your workout.</li>
+            <li>Not supported on iOS Safari.</li>
+          </ul>
+        </article>
+        <article class="panel info-card">
+          <h3>Android Bridge App (<code>android-bridge/</code>)</h3>
+          <p>Minimal Kotlin foreground-service app that keeps streaming with your screen turned off.</p>
+          <ul class="info-list">
+            <li>Filters by <code>0x180D</code> and prefers <code>HUAWEI WATCH HR…</code>.</li>
+            <li>Mirrors the exact dashboard metrics engine in <code>Metrics.kt</code>.</li>
+            <li>Debug APK built automatically on push via GitHub Actions.</li>
+          </ul>
+        </article>
+      </div>
+
+      <div class="panel table-wrap" style="margin-top: 14px">
+        <table>
+          <thead>
+            <tr>
+              <th>Direction</th>
+              <th>WebSocket JSON Payload</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Bridge / Simulator → Server</td>
+              <td><code>{"type":"hr","bpm":142,"ts":1766000000000,"source":"watch"}</code></td>
+              <td class="desc">Optional <code>"rr":[ms,...]</code> supported if a device emits RR intervals.</td>
+            </tr>
+            <tr>
+              <td>Server → Dashboards</td>
+              <td><code>{"type":"hr","bpm":142,"ts":1766000000000,"source":"watch"}</code></td>
+              <td class="desc">Relayed immediately to every connected dashboard client.</td>
+            </tr>
+            <tr>
+              <td>Server → New Client</td>
+              <td><code>{"type":"history","samples":[...]}</code></td>
+              <td class="desc">Sends the in-memory session buffer (up to 7,200 samples, ~2 hours at 1 Hz).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Metrics Engine -->
+    <section id="metrics" class="section container">
+      <div class="section-header">
+        <div class="section-eyebrow">Shared Calculation Engine</div>
+        <h2 class="section-title">Metrics computed identically on web &amp; Android</h2>
+        <p class="section-desc">
+          Both <code>MetricsEngine</code> in <code>public/dashboard.html</code> and <code>Metrics.kt</code> in the Android app compute the same metrics from the ~1 Hz BPM stream.
+          Time intervals between samples are capped at 10 seconds so signal dropouts never inflate training load.
+          Age, weight, sex, resting HR, and max HR are saved locally (<code>localStorage</code> / <code>SharedPreferences</code>).
+        </p>
+      </div>
+
+      <div class="panel table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Formula / Method</th>
+              <th>Required Profile Fields</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Duration, Avg, Min, Max</strong></td>
+              <td class="desc">Computed directly from session samples (in-memory stream + received history).</td>
+              <td class="desc">None</td>
+            </tr>
+            <tr>
+              <td><strong>% Max HR &amp; Zones Z1–Z5</strong></td>
+              <td class="desc"><code>BPM / maxHR</code> mapped to thresholds 0 / 60 / 70 / 80 / 90% with cumulative time per zone.</td>
+              <td class="desc">Max HR</td>
+            </tr>
+            <tr>
+              <td><strong>% Heart Rate Reserve</strong></td>
+              <td class="desc">Karvonen formula: <code>(BPM − restHR) / (maxHR − restHR)</code>.</td>
+              <td class="desc">Resting HR, Max HR</td>
+            </tr>
+            <tr>
+              <td><strong>TRIMP Edwards</strong></td>
+              <td class="desc">Sum of minutes spent in each zone multiplied by zone weight (1–5).</td>
+              <td class="desc">Max HR</td>
+            </tr>
+            <tr>
+              <td><strong>TRIMP Banister</strong></td>
+              <td class="desc">Integrated per sample using sex-specific exponential reserve weighting (<code>0.64·e^(1.92·r)</code> / <code>0.86·e^(1.67·r)</code>).</td>
+              <td class="desc">Resting HR, Max HR, Sex</td>
+            </tr>
+            <tr>
+              <td><strong>Calories (Keytel et al.)</strong></td>
+              <td class="desc">Estimated kJ/min from HR, weight, age, and sex, divided by <code>4.184</code> to kcal/min and clamped ≥ 0.</td>
+              <td class="desc">Age, Weight, Sex</td>
+            </tr>
+            <tr>
+              <td><strong>Cardiac Drift</strong></td>
+              <td class="desc">Percentage difference in average HR between the second and first halves of sessions &gt; 10 min.</td>
+              <td class="desc">None (&gt; 10 min)</td>
+            </tr>
+            <tr>
+              <td><strong>60 s Recovery (HRR60)</strong></td>
+              <td class="desc">Automatic: sustained peak ≥ 10 s (≥ rest + 40 bpm) followed by a drop ≥ 15 bpm; records drop after 60 s.</td>
+              <td class="desc">Optional Resting HR</td>
+            </tr>
+            <tr>
+              <td><strong>Session Resting HR</strong></td>
+              <td class="desc">5th percentile of session BPM samples (informational; not a replacement for morning resting HR).</td>
+              <td class="desc">None</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel limits-box">
+        <h3>Honest Limitations</h3>
+        <ul class="info-list">
+          <li><strong>BPM only over BLE:</strong> Pace, distance, and SpO2 are not broadcast on standard <code>0x180D</code>. Calories shown are Keytel estimates, not watch-reported values.</li>
+          <li><strong>Population formulas:</strong> Keytel estimates work best for steady-state cardio and are less accurate for strength/HIIT. Cardiac drift requires steady effort to be meaningful.</li>
+          <li><strong>No authentication:</strong> Anyone with the server URL can view the dashboard or publish samples. Fine for personal use; add a token before exposing publicly.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Quick Start -->
+    <section id="quickstart" class="section container">
+      <div class="section-header">
+        <div class="section-eyebrow">Quick Start</div>
+        <h2 class="section-title">Try it locally in under a minute</h2>
+        <p class="section-desc">
+          Requires Node.js 18+. You can test the entire pipeline without a watch using the built-in workout simulator.
+        </p>
+      </div>
+
+      <div class="two-col">
+        <div class="panel code-card">
+          <div class="code-head">
+            <span>1 · Clone and start the relay server</span>
+            <button type="button" class="copy-btn" data-copy="cmdStart">Copy</button>
+          </div>
+          <pre id="cmdStart">git clone https://github.com/BrUn3y/huawei-watch-realtime.git
+cd huawei-watch-realtime/server
+npm install
+npm start</pre>
+        </div>
+
+        <div class="panel code-card">
+          <div class="code-head">
+            <span>2 · Stream simulated workouts (new terminal)</span>
+            <button type="button" class="copy-btn" data-copy="cmdSim">Copy</button>
+          </div>
+          <pre id="cmdSim">cd huawei-watch-realtime/server
+npm run simulate
+# Or 10x faster to fill the chart quickly:
+npm run simulate -- --speed 10</pre>
+        </div>
+      </div>
+
+      <div class="panel info-card" style="margin-top: 14px">
+        <h3>Endpoints &amp; Cloud Deployment</h3>
+        <ul class="info-list">
+          <li>Dashboard: <code>http://localhost:8080/</code> (also <code>/dashboard</code>) · Web Bluetooth bridge: <code>http://localhost:8080/bridge</code> · Health check: <code>/health</code></li>
+          <li>Deploy with one click using the included <a href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/Dockerfile" target="_blank" rel="noopener noreferrer"><code>Dockerfile</code></a> and <a href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/render.yaml" target="_blank" rel="noopener noreferrer"><code>render.yaml</code></a> Blueprint on Render (or any HTTPS Node host supporting WebSockets).</li>
+          <li>Download the Android bridge debug APK from <a href="https://github.com/BrUn3y/huawei-watch-realtime/actions/workflows/build-apk.yml" target="_blank" rel="noopener noreferrer">GitHub Actions → Build APK (hr-bridge-debug-apk)</a>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Repository Structure -->
+    <section id="structure" class="section container">
+      <div class="section-header">
+        <div class="section-eyebrow">Repository Reference</div>
+        <h2 class="section-title">Explore the source code</h2>
+        <p class="section-desc">
+          Everything lives in <a href="https://github.com/BrUn3y/huawei-watch-realtime" target="_blank" rel="noopener noreferrer">github.com/BrUn3y/huawei-watch-realtime</a>.
+        </p>
+      </div>
+
+      <div class="tree-grid">
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/tree/main/server" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">server/</span>
+          <span class="tree-desc">Node.js HTTP + WebSocket relay server (single dependency: <code>ws</code>) and <code>/health</code> endpoint.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/public/dashboard.html" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">public/dashboard.html</span>
+          <span class="tree-desc">Full-screen neon dashboard with animated BPM, glow chart, sparkline, gauge, and <code>MetricsEngine</code>.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/public/bridge.html" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">public/bridge.html</span>
+          <span class="tree-desc">Web Bluetooth bridge for Chrome/Edge: connects to <code>0x180D</code> / <code>0x2A37</code> and forwards samples.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/tree/main/android-bridge" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">android-bridge/</span>
+          <span class="tree-desc">Kotlin Android foreground-service bridge for screen-off workouts, with APK builds in Actions.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/tools/simulator.js" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">tools/simulator.js</span>
+          <span class="tree-desc">Workout simulator for testing dashboards without physical hardware.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/docs/fase-0-validacion.md" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">docs/fase-0-validacion.md</span>
+          <span class="tree-desc">Step-by-step BLE validation checklist and Dec 24, 2026 GT 6 Pro test results.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/research.md" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">research.md</span>
+          <span class="tree-desc">Full technical research on HarmonyOS 6 Lite Wearables, Health Kit Extended, and roadmap.</span>
+        </a>
+        <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/render.yaml" target="_blank" rel="noopener noreferrer">
+          <span class="tree-path">Dockerfile &amp; render.yaml</span>
+          <span class="tree-desc">Container image and Render Blueprint for instant HTTPS WebSocket deployment.</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>huawei-watch-realtime</strong> · Built for Huawei Watch GT 6 Pro (BLE <code>0x180D</code>)
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/BrUn3y/huawei-watch-realtime" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+        <a href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/docs/fase-0-validacion.md" target="_blank" rel="noopener noreferrer">Phase 0 Validation</a>
+        <a href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/research.md" target="_blank" rel="noopener noreferrer">Research</a>
+        <a href="https://github.com/BrUn3y/huawei-watch-realtime/actions" target="_blank" rel="noopener noreferrer">GitHub Actions</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
