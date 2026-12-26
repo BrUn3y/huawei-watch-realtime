@@ -6,6 +6,12 @@
     <string name="hint_url">wss://tu-servidor</string>
     <string name="btn_start">Iniciar</string>
     <string name="btn_stop">Detener</string>
+    <string name="btn_scan_qr">Escanear QR</string>
+    <string name="qr_prompt">Apunta al código QR del dashboard</string>
+    <string name="qr_saved_format">Servidor configurado: %1$s</string>
+    <string name="qr_saved_running_format">Servidor guardado: %1$s. Se aplicará al reiniciar el puente.</string>
+    <string name="qr_invalid">Ese QR no trae una URL de servidor válida; no se guardó nada</string>
+    <string name="qr_no_camera_permission">Sin permiso de cámara no se puede escanear el QR; escribe la URL a mano o concede el permiso en Ajustes</string>
     <string name="btn_battery">Permitir ejecución en segundo plano</string>
     <string name="status_stopped">Detenido</string>
     <string name="sent_format">Muestras enviadas: %1$d</string>

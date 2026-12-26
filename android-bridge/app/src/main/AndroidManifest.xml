@@ -30,6 +30,10 @@
     <!-- Notificación persistente del servicio en Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Cámara: solo para escanear el QR con la URL del servidor que
+         muestra el dashboard. No se graba ni se sube ninguna imagen. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <!-- Opcional: pedir salir de la optimización de batería para que el
          fabricante no mate el servicio en sesiones largas. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -37,6 +41,10 @@
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
+    <!-- Sin cámara la app sigue sirviendo: la URL se puede escribir a mano. -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:allowBackup="true"
@@ -59,6 +67,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- La actividad del escáner QR (CaptureActivity) la declara el
+             manifiesto de zxing-android-embedded y se fusiona sola. -->
 
         <service
             android:name=".BridgeService"

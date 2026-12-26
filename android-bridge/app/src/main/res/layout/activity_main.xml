@@ -150,16 +150,38 @@
             android:textColor="@color/text_muted"
             android:textSize="11sp" />
 
-        <EditText
-            android:id="@+id/etUrl"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:autofillHints=""
-            android:hint="@string/hint_url"
-            android:importantForAutofill="no"
-            android:inputType="textUri"
-            android:singleLine="true" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etUrl"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:autofillHints=""
+                android:hint="@string/hint_url"
+                android:importantForAutofill="no"
+                android:inputType="textUri"
+                android:singleLine="true" />
+
+            <Button
+                android:id="@+id/btnScanQr"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_button_outline"
+                android:letterSpacing="0.05"
+                android:stateListAnimator="@null"
+                android:text="@string/btn_scan_qr"
+                android:textAllCaps="true"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnToggle"

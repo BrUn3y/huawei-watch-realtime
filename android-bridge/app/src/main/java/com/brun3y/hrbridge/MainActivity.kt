@@ -33,6 +33,8 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,6 +84,14 @@ class MainActivity : AppCompatActivity() {
     private var beatAnimator: ObjectAnimator? = null
     private var beatingBpm: Int? = null
 
+    // Escáner QR: el dashboard muestra la URL del servidor en un código y
+    // aquí se lee para no teclear la IP a mano.
+    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
+        val contents = result?.contents
+        if (contents != null) applyScannedUrl(contents)
+        // contents == null: el usuario canceló; no hay nada que avisar.
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -121,6 +131,10 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnBattery).setOnClickListener {
             requestBatteryExemption()
+        }
+
+        findViewById<Button>(R.id.btnScanQr).setOnClickListener {
+            scanQrIfPermitted()
         }
 
         refresh()
@@ -468,6 +482,79 @@ class MainActivity : AppCompatActivity() {
         BridgeState.profileVersion++
     }
 
+    // ---------------------------------------------------------- Escaneo QR
+
+    private fun scanQrIfPermitted() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA
+            )
+            return
+        }
+        launchQrScanner()
+    }
+
+    private fun launchQrScanner() {
+        val options = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(getString(R.string.qr_prompt))
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+        qrLauncher.launch(options)
+    }
+
+    /**
+     * Aplica la URL leída del QR igual que si se hubiera tecleado: rellena
+     * el campo y la guarda. Si el puente está corriendo, el servicio sigue
+     * con la URL anterior hasta reiniciar, igual que al editarla a mano
+     * (la URL solo se lee al arrancar el servicio).
+     */
+    private fun applyScannedUrl(contents: String) {
+        val url = contents.trim()
+        if (!isPlausibleServerUrl(url)) {
+            Toast.makeText(this, R.string.qr_invalid, Toast.LENGTH_LONG).show()
+            return
+        }
+        etUrl.setText(url)
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_URL, url).apply()
+        val message = if (BridgeState.running) {
+            getString(R.string.qr_saved_running_format, url)
+        } else {
+            getString(R.string.qr_saved_format, url)
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Misma aceptación que BridgeService.normalizeUrl (ws/wss/http/https o
+     * solo el host), pero exigiendo que parezca un host de verdad para no
+     * guardar cualquier texto que traiga un QR ajeno.
+     */
+    private fun isPlausibleServerUrl(raw: String): Boolean {
+        if (raw.isEmpty() || raw.any { it.isWhitespace() }) return false
+        val rest = when {
+            raw.startsWith("ws://") -> raw.removePrefix("ws://")
+            raw.startsWith("wss://") -> raw.removePrefix("wss://")
+            raw.startsWith("https://") -> raw.removePrefix("https://")
+            raw.startsWith("http://") -> raw.removePrefix("http://")
+            raw.contains("://") -> return false
+            else -> raw
+        }
+        val hostPort = rest.substringBefore('/').substringBefore('?')
+        if (hostPort.isEmpty()) return false
+        val host = hostPort.substringBefore(':')
+        val port = hostPort.substringAfter(':', "")
+        if (port.isNotEmpty() && port.toIntOrNull() !in 1..65535) return false
+        if (host == "localhost") return true
+        // IP o dominio: etiquetas alfanuméricas con guiones, al menos un punto.
+        return host.contains('.') && host.split('.').all { label ->
+            label.isNotEmpty() && label.all { it.isLetterOrDigit() || it == '-' }
+        }
+    }
+
     // ------------------------------------------------------ Arranque/permisos
 
     private fun startBridgeIfPermitted() {
@@ -487,6 +574,18 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CAMERA) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                launchQrScanner()
+            } else {
+                Toast.makeText(
+                    this, R.string.qr_no_camera_permission, Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
         if (requestCode != REQ_PERMISSIONS) return
         // La notificación es opcional; los de Bluetooth/ubicación no.
         val bleGranted = blePermissions().all {
@@ -561,6 +660,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS = "hr_bridge"
         private const val KEY_URL = "server_url"
         private const val REQ_PERMISSIONS = 1001
+        private const val REQ_CAMERA = 1002
 
         // Mismos nombres/colores de zona que el dashboard.
         private val ZONE_NAMES = listOf(

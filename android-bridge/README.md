@@ -55,7 +55,9 @@ Compose.
    HTTPS (Render, Railway, VPS…) o córrelo en tu red local para probar.
 2. En el reloj activa **Transmisiones de datos de frecuencia cardíaca** y
    deja esa pantalla activa (o inicia el ejercicio desde ahí).
-3. En la app escribe la URL del servidor y pulsa **Iniciar**:
+3. En la app escribe la URL del servidor y pulsa **Iniciar** (o pulsa
+   **Escanear QR** y apunta al código QR que muestra el dashboard: la URL
+   se rellena y se guarda sola, sin teclear la IP):
    - En internet: `wss://tu-servidor` (también acepta `https://…` o solo el
      host, y lo convierte).
    - En tu red local: `ws://192.168.1.10:8080` (el tráfico sin cifrar está

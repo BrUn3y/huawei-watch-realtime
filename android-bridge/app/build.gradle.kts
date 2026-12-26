@@ -43,6 +43,8 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
-    // Única dependencia externa: cliente WebSocket.
+    // Cliente WebSocket.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Escáner QR para configurar la URL del servidor desde el dashboard.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

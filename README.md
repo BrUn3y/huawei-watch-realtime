@@ -49,6 +49,11 @@ npm start
 - Dashboard: <http://localhost:8080/>
 - Puente del reloj: <http://localhost:8080/bridge> (Chrome, HTTPS o localhost)
 
+Para conectar la app Android sin teclear la IP, escanea el **código QR** que
+muestra el dashboard en la esquina inferior derecha: trae la URL del servidor
+en tu red (`ws://IP:puerto`) y la app queda configurada. El botón «▦ QR app»
+del encabezado lo muestra u oculta.
+
 Sin reloj, en otra terminal:
 
 ```bash
