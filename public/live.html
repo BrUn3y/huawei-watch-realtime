@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FC en vivo · WristWave</title>
+<!--
+  Vista vertical 9:16 SOLO de visualización, pensada para lives de
+  Instagram (captura de pantalla del celular u OBS como fuente de navegador
+  1080x1920). Sin botones, sin configuración, sin CTA: todo lo que se ve es
+  información. El perfil personal (edad, peso, FCmáx…) se lee del mismo
+  localStorage que usa el dashboard (clave hrProfile); se ajusta ahí.
+  Si el puente envía ubicación/temperatura, esa sección aparece; si no,
+  se oculta y el resto se reacomoda sin huecos.
+-->
+<style>
+  :root {
+    --bg: #000; --panel: #0a0d12; --panel-edge: #1b2330;
+    --text: #f2f5f9; --muted: #8b96a5;
+    --z1: #7d8aa0; --z2: #3fa7ff; --z3: #35d07f; --z4: #ffb02e; --z5: #ff4747;
+    --zone-color: #35d07f; /* lo actualiza JS con transición suave */
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #000; color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center;
+  }
+  /* Escenario 9:16: en un celular vertical ocupa toda la pantalla; en una
+     ventana ancha (OBS/escritorio) se centra con el ancho que da el alto.
+     container-type permite dimensionar todo en cqw (relativo al escenario),
+     así la composición es idéntica a 390px o a 1080x1920. */
+  .stage {
+    container-type: inline-size;
+    width: min(100vw, calc(100dvh * 9 / 16));
+    height: 100dvh;
+    display: flex; flex-direction: column;
+    padding: 4.5cqw 5cqw 4cqw;
+    gap: 3.2cqw;
+    overflow: hidden;
+    background-image: radial-gradient(ellipse 110% 46% at 50% -6%,
+      color-mix(in srgb, var(--zone-color) 20%, transparent), transparent 70%);
+  }
+
+  /* Cabecera: badge LIVE pulsante + sesión */
+  .topbar { display: flex; align-items: center; gap: 3cqw; }
+  .live-badge {
+    display: inline-flex; align-items: center; gap: 2cqw;
+    background: #ff2e4d; color: #fff; font-weight: 900;
+    font-size: 4.6cqw; letter-spacing: .14em;
+    padding: 1.6cqw 4.2cqw; border-radius: 999px;
+    box-shadow: 0 0 5cqw rgba(255,46,77,.75);
+    animation: livePulse 1.15s ease-in-out infinite;
+  }
+  .live-dot {
+    width: 2.6cqw; height: 2.6cqw; border-radius: 50%; background: #fff;
+    animation: liveBlink 1.15s ease-in-out infinite;
+  }
+  @keyframes livePulse {
+    0%, 100% { box-shadow: 0 0 2.5cqw rgba(255,46,77,.45); transform: scale(1); }
+    50%      { box-shadow: 0 0 7cqw rgba(255,46,77,.95); transform: scale(1.045); }
+  }
+  @keyframes liveBlink {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: .25; }
+  }
+  .live-badge.stale { background: #3a4353; box-shadow: none; animation: none; }
+  .live-badge.stale .live-dot { animation: none; opacity: .5; }
+  .live-badge.sim { background: #c792ea; color: #000; }
+  .topbar .spacer { flex: 1; }
+  .session { color: var(--muted); font-size: 4cqw; font-weight: 700;
+    font-variant-numeric: tabular-nums; text-align: right; }
+  .session b { color: var(--text); font-size: 5cqw; }
+
+  /* BPM protagonista */
+  .bpm-block { text-align: center; }
+  .bpm-row { display: flex; align-items: center; justify-content: center; gap: 3.5cqw; }
+  .heart { font-size: 13cqw; line-height: 1; color: var(--zone-color);
+    filter: drop-shadow(0 0 4cqw var(--zone-color)); will-change: transform; }
+  .bpm {
+    font-size: 37cqw; font-weight: 800; line-height: .92;
+    font-variant-numeric: tabular-nums; color: var(--zone-color);
+    text-shadow: 0 0 8cqw color-mix(in srgb, var(--zone-color) 85%, transparent),
+                 0 0 22cqw color-mix(in srgb, var(--zone-color) 45%, transparent);
+    will-change: transform;
+  }
+  .bpm.stale { color: var(--muted); text-shadow: none; }
+  .bpm-unit { color: var(--text); font-size: 5cqw; font-weight: 800; letter-spacing: .3em; }
+  .bpm-meta {
+    display: flex; align-items: center; justify-content: center;
+    gap: 3.5cqw; margin-top: 2.5cqw; flex-wrap: wrap;
+  }
+  .zone {
+    font-size: 5.4cqw; font-weight: 800; padding: 1.4cqw 5.5cqw;
+    border-radius: 999px; background: var(--zone-color); color: #000;
+    box-shadow: 0 0 5cqw color-mix(in srgb, var(--zone-color) 70%, transparent);
+  }
+  .pct { font-size: 5.4cqw; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .trend { font-size: 4.4cqw; font-weight: 700; color: var(--muted);
+    font-variant-numeric: tabular-nums; min-height: 1.2em; }
+  .trend.up { color: var(--z5); } .trend.down { color: var(--z3); }
+
+  /* Gráfica en vivo */
+  .chart-panel {
+    flex: 1; min-height: 34cqw; position: relative;
+    background: var(--panel); border: 1px solid
+      color-mix(in srgb, var(--zone-color) 35%, var(--panel-edge));
+    border-radius: 4.5cqw; overflow: hidden;
+    box-shadow: 0 0 9cqw color-mix(in srgb, var(--zone-color) 15%, transparent);
+  }
+  #chart { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .chart-caption {
+    position: absolute; left: 4cqw; bottom: 2.4cqw; pointer-events: none;
+    color: var(--muted); font-size: 2.9cqw; letter-spacing: .16em;
+    text-transform: uppercase;
+  }
+
+  /* Mapa + entorno (ubicación/altitud/temperatura). Oculto sin datos:
+     display:none hace que el resto se reacomode sin dejar hueco. */
+  .env-panel {
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 4.5cqw; overflow: hidden;
+  }
+  .env-panel[hidden] { display: none; }
+  #map { height: 44cqw; background: #0e1219; }
+  .env-stats {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 2cqw; padding: 3cqw 3.5cqw;
+  }
+  .env-stat { text-align: center; min-width: 0; }
+  .env-stat .v { font-size: 5cqw; font-weight: 800;
+    font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .env-stat .k { color: var(--muted); font-size: 2.7cqw;
+    letter-spacing: .08em; text-transform: uppercase; margin-top: .6cqw; }
+  .env-coords {
+    padding: 0 3.5cqw 3cqw; color: var(--muted); text-align: center;
+    font-family: ui-monospace, Menlo, monospace; font-size: 3.2cqw;
+  }
+  /* Punto brillante de ubicación sobre el mapa */
+  .glow-dot {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--zone-color);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--zone-color) 35%, transparent),
+                0 0 22px 8px color-mix(in srgb, var(--zone-color) 80%, transparent);
+    animation: dotPulse 1.4s ease-in-out infinite;
+  }
+  @keyframes dotPulse {
+    0%, 100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--zone-color) 35%, transparent),
+                           0 0 16px 5px color-mix(in srgb, var(--zone-color) 70%, transparent); }
+    50%      { box-shadow: 0 0 0 10px color-mix(in srgb, var(--zone-color) 18%, transparent),
+                           0 0 28px 12px color-mix(in srgb, var(--zone-color) 90%, transparent); }
+  }
+  .leaflet-container { background: #0e1219; font: inherit; }
+  .leaflet-control-attribution {
+    background: rgba(0,0,0,.55) !important; color: #8b96a5 !important;
+    font-size: 9px !important;
+  }
+  .leaflet-control-attribution a { color: #8b96a5 !important; }
+
+  /* Métricas clave */
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.6cqw; }
+  .stat {
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 3.8cqw; padding: 3cqw 1.5cqw; text-align: center;
+  }
+  .stat .v { font-size: 6.4cqw; font-weight: 800;
+    font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat .k { color: var(--muted); font-size: 2.8cqw; letter-spacing: .08em;
+    text-transform: uppercase; margin-top: .8cqw; }
+  .stat.hot .v { color: var(--zone-color);
+    text-shadow: 0 0 3.5cqw color-mix(in srgb, var(--zone-color) 55%, transparent); }
+
+  /* Tiempo en zona */
+  .zones-panel {
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 4.5cqw; padding: 3.4cqw 4cqw;
+    display: flex; flex-direction: column; gap: 2cqw;
+  }
+  .zrow { display: flex; align-items: center; gap: 3cqw; }
+  .zname { font-weight: 700; font-size: 3.6cqw; width: 26cqw; flex: none; }
+  .zbar { flex: 1; height: 2.4cqw; background: #0e1219;
+    border-radius: 999px; overflow: hidden; }
+  .zfill { height: 100%; width: 0%; border-radius: 999px;
+    transition: width .8s cubic-bezier(.2,.8,.25,1); }
+  .ztime { color: var(--muted); font-size: 3.6cqw; width: 15cqw; flex: none;
+    text-align: right; font-variant-numeric: tabular-nums; }
+
+  footer {
+    color: var(--muted); font-size: 3.4cqw; text-align: center;
+    letter-spacing: .1em; text-transform: uppercase;
+  }
+  footer b { color: var(--text); }
+</style>
+</head>
+<body>
+<main class="stage">
+  <div class="topbar">
+    <span id="liveBadge" class="live-badge stale"><span class="live-dot"></span><span id="liveText">EN VIVO</span></span>
+    <span class="spacer"></span>
+    <div class="session">sesión<br><b id="elapsed">00:00</b></div>
+  </div>
+
+  <section class="bpm-block">
+    <div class="bpm-row">
+      <div id="heart" class="heart">♥</div>
+      <div id="bpm" class="bpm stale">--</div>
+      <div class="bpm-unit">BPM</div>
+    </div>
+    <div class="bpm-meta">
+      <div id="zone" class="zone">sin señal</div>
+      <div id="pct" class="pct">— % FC máx</div>
+      <div id="trend" class="trend"></div>
+    </div>
+  </section>
+
+  <section class="chart-panel">
+    <canvas id="chart"></canvas>
+    <div class="chart-caption">Historial en vivo · últimos 10 min</div>
+  </section>
+
+  <section class="env-panel" id="envPanel" hidden>
+    <div id="map"></div>
+    <div class="env-stats">
+      <div class="env-stat"><div class="v" id="envAlt">—</div><div class="k">Altitud</div></div>
+      <div class="env-stat"><div class="v" id="envTemp">—</div><div class="k">Temperatura</div></div>
+      <div class="env-stat"><div class="v" id="envSpeed">—</div><div class="k">Velocidad</div></div>
+      <div class="env-stat"><div class="v" id="envPace">—</div><div class="k">Ritmo</div></div>
+    </div>
+    <div class="env-coords" id="envCoords"></div>
+  </section>
+
+  <div class="cards" id="cards"></div>
+
+  <section class="zones-panel" id="zones"></section>
+
+  <footer><b>WristWave</b> · Huawei Watch GT 6 Pro</footer>
+</main>
+
+<script>
+'use strict';
+
+// === MetricsEngine (puro, sin DOM; espejo de Metrics.kt en la app) ===
+// Métricas calculables desde el stream de BPM (~1 muestra/s). Fórmulas y
+// límites documentados en el README raíz, sección «Métricas calculadas».
+const ZONE_THRESHOLDS = [0.00, 0.60, 0.70, 0.80, 0.90]; // fracción de FCmáx
+
+function validAge(p)    { return p.ageYears != null && p.ageYears >= 10 && p.ageYears <= 100; }
+function validWeight(p) { return p.weightKg != null && p.weightKg >= 30 && p.weightKg <= 250; }
+function validSex(p)    { return p.sex === 'H' || p.sex === 'M'; }
+function validRest(p)   { return p.restHr != null && p.restHr >= 30 && p.restHr <= 120; }
+function validMax(p)    { return p.maxHr != null && p.maxHr >= 120 && p.maxHr <= 230; }
+function validReserve(p) {
+  return validRest(p) && validMax(p) && p.maxHr > p.restHr;
+}
+// Solo para colorear zonas/gráfica si falta la FCmáx; las métricas que la
+// necesitan muestran «—» en vez de usar este valor.
+function effectiveMaxHr(p) { return validMax(p) ? p.maxHr : 190; }
+
+function zoneIndexFor(bpm, maxHr) {
+  const pct = bpm / maxHr;
+  let idx = 0;
+  ZONE_THRESHOLDS.forEach((t, i) => { if (pct >= t) idx = i; });
+  return idx;
+}
+
+// Keytel et al.: kJ/min a partir de FC, peso (kg), edad y sexo → kcal/min.
+function keytelKcalPerMin(bpm, p) {
+  if (!validAge(p) || !validWeight(p) || !validSex(p)) return null;
+  const kj = p.sex === 'H'
+    ? -55.0969 + 0.6309 * bpm + 0.1988 * p.weightKg + 0.2017 * p.ageYears
+    : -20.4022 + 0.4472 * bpm - 0.1263 * p.weightKg + 0.074 * p.ageYears;
+  return Math.max(0, kj / 4.184);
+}
+
+// Factor de Banister por minuto a una fracción de reserva dada (0..1).
+function banisterPerMin(hrr, p) {
+  if (!validSex(p)) return null;
+  return p.sex === 'H'
+    ? hrr * 0.64 * Math.exp(1.92 * hrr)
+    : hrr * 0.86 * Math.exp(1.67 * hrr);
+}
+
+function createMetricsEngine(profile) {
+  let prof = profile;
+  let samples = []; // {bpm, ts}
+  let zoneSeconds, edwards, banister, kcal, sumBpm, minBpm, maxBpm;
+  // Recuperación cardíaca (HRR60): pico sostenido -> caída >= 15 bpm.
+  let peakBpm, peakTs, holdStartTs, holdSecSaved, measuring, lastHrr;
+
+  function resetAccumulators() {
+    zoneSeconds = [0, 0, 0, 0, 0];
+    edwards = 0; banister = 0; kcal = 0;
+    sumBpm = 0; minBpm = null; maxBpm = null;
+    peakBpm = null; peakTs = null; holdStartTs = null; holdSecSaved = 0;
+    measuring = null; lastHrr = null;
+  }
+  resetAccumulators();
+
+  function integrate(prev, dtSec) {
+    if (dtSec <= 0) return;
+    const zi = zoneIndexFor(prev.bpm, effectiveMaxHr(prof));
+    zoneSeconds[zi] += dtSec;
+    edwards += (dtSec / 60) * (zi + 1); // Edwards: minutos en zona × peso 1-5
+    if (validReserve(prof) && validSex(prof)) {
+      const hrr = Math.min(1, Math.max(0,
+        (prev.bpm - prof.restHr) / (prof.maxHr - prof.restHr)));
+      banister += (dtSec / 60) * banisterPerMin(hrr, prof);
+    }
+    const kpm = keytelKcalPerMin(prev.bpm, prof);
+    if (kpm != null) kcal += (dtSec / 60) * kpm;
+  }
+
+  function resetPeak(bpm, ts) {
+    peakBpm = bpm; peakTs = ts; holdStartTs = ts; holdSecSaved = 0;
+  }
+
+  function updateHrr(bpm, ts) {
+    if (measuring) {
+      if (bpm >= measuring.peakBpm - 5) {
+        // Volvió a subir: no fue fin de esfuerzo, se cancela.
+        measuring = null;
+        resetPeak(bpm, ts);
+      } else if (ts >= measuring.peakTs + 60000) {
+        lastHrr = { value: measuring.peakBpm - bpm, atTs: measuring.peakTs,
+                    peakBpm: measuring.peakBpm };
+        measuring = null;
+        resetPeak(bpm, ts);
+      }
+      return;
+    }
+    if (peakBpm == null || bpm > peakBpm) { resetPeak(bpm, ts); return; }
+    if (bpm >= peakBpm - 5) {
+      if (holdStartTs == null) holdStartTs = ts;
+      // peakTs = último instante junto al pico (fin de la meseta), no el
+      // primero: desde ahí se cuentan los 60 s de recuperación.
+      if (bpm >= peakBpm - 2) peakTs = ts;
+      return;
+    }
+    // Por debajo de pico-5: ¿es una caída de verdad? El sostén se mide al
+    // salir de la banda del pico y se conserva hasta decidir.
+    if (holdStartTs != null) {
+      holdSecSaved = (ts - holdStartTs) / 1000;
+      holdStartTs = null;
+    }
+    const holdSec = holdSecSaved;
+    const effortOk = !validRest(prof) || peakBpm >= prof.restHr + 40;
+    if (bpm <= peakBpm - 15 && holdSec >= 10 && effortOk &&
+        ts - peakTs <= 90000) {
+      measuring = { peakBpm, peakTs };
+      if (ts >= peakTs + 60000) updateHrr(bpm, ts); // caída detectada tarde
+    } else if (bpm <= peakBpm - 15 || ts - peakTs > 180000) {
+      resetPeak(bpm, ts); // pico viejo o caída sin sostén: nueva base
+    }
+  }
+
+  function add(bpm, ts) {
+    const prev = samples[samples.length - 1];
+    if (prev) {
+      // Huecos > 10 s no se integran completos (señal perdida ≠ esfuerzo).
+      const dt = Math.min(10, Math.max(0, (ts - prev.ts) / 1000));
+      integrate(prev, dt);
+    }
+    samples.push({ bpm, ts });
+    sumBpm += bpm;
+    minBpm = minBpm == null ? bpm : Math.min(minBpm, bpm);
+    maxBpm = maxBpm == null ? bpm : Math.max(maxBpm, bpm);
+    updateHrr(bpm, ts);
+  }
+
+  function snapshot() {
+    const n = samples.length;
+    const last = samples[n - 1] || null;
+    const spanSec = n > 1 ? (last.ts - samples[0].ts) / 1000 : 0;
+    let driftPct = null;
+    if (spanSec > 600) {
+      const mid = samples[0].ts + (last.ts - samples[0].ts) / 2;
+      let s1 = 0, c1 = 0, s2 = 0, c2 = 0;
+      for (const s of samples) {
+        if (s.ts <= mid) { s1 += s.bpm; c1++; } else { s2 += s.bpm; c2++; }
+      }
+      if (c1 && c2) driftPct = 100 * ((s2 / c2) - (s1 / c1)) / (s1 / c1);
+    }
+    let restSession = null;
+    if (n) {
+      const sorted = samples.map((s) => s.bpm).sort((a, b) => a - b);
+      restSession = sorted[Math.max(0, Math.ceil(0.05 * n) - 1)]; // percentil 5
+    }
+    return {
+      count: n,
+      currentBpm: last ? last.bpm : null,
+      durationSec: spanSec,
+      avgBpm: n ? sumBpm / n : null,
+      minBpm, maxBpm,
+      pctMax: last && validMax(prof) ? 100 * last.bpm / prof.maxHr : null,
+      pctReserve: last && validReserve(prof)
+        ? 100 * (last.bpm - prof.restHr) / (prof.maxHr - prof.restHr) : null,
+      zoneIndex: last ? zoneIndexFor(last.bpm, effectiveMaxHr(prof)) : null,
+      zoneSeconds: zoneSeconds.slice(),
+      edwardsTrimp: validMax(prof) ? edwards : null,
+      banisterTrimp: validReserve(prof) && validSex(prof) ? banister : null,
+      kcalTotal: keytelKcalPerMin(0, prof) != null ? kcal : null,
+      kcalPerMin: last ? keytelKcalPerMin(last.bpm, prof) : null,
+      driftPct,
+      hrr60: lastHrr,
+      restSessionBpm: restSession,
+    };
+  }
+
+  return {
+    add,
+    reset() { samples = []; resetAccumulators(); },
+    setProfile(p) {
+      prof = p;
+      const kept = samples;
+      samples = []; resetAccumulators();
+      kept.forEach((s) => add(s.bpm, s.ts));
+    },
+    snapshot,
+  };
+}
+// === fin MetricsEngine ===
+
+// Zonas por % de FC máxima: [nombre, color] (umbrales en ZONE_THRESHOLDS)
+const ZONES = [
+  ['Z1 · suave',    '#7d8aa0'],
+  ['Z2 · base',     '#3fa7ff'],
+  ['Z3 · aeróbico', '#35d07f'],
+  ['Z4 · umbral',   '#ffb02e'],
+  ['Z5 · máximo',   '#ff4747'],
+];
+const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const ZONE_RGB = ZONES.map((z) => hexRgb(z[1]));
+const $ = (id) => document.getElementById(id);
+
+// Perfil: el mismo que el dashboard guarda en localStorage (sin controles
+// aquí; se ajusta en el dashboard). Sin perfil, defaults del proyecto.
+const DEFAULT_PROFILE = { ageYears: 35, weightKg: 75, sex: 'H', restHr: 60, maxHr: 190 };
+function loadProfile() {
+  try {
+    const raw = localStorage.getItem('hrProfile');
+    if (raw) return Object.assign({}, DEFAULT_PROFILE, JSON.parse(raw));
+  } catch { /* perfil corrupto: defaults */ }
+  return Object.assign({}, DEFAULT_PROFILE);
+}
+const profile = loadProfile();
+const engine = createMetricsEngine(profile);
+const maxHr = () => effectiveMaxHr(profile);
+const zoneIndex = (bpm) => zoneIndexFor(bpm, maxHr());
+
+function fmtClock(sec) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+// Tarjetas: toda la información relevante de la sesión de un vistazo.
+const CARD_DEFS = [
+  ['statAvg',      'Promedio',       (m) => m.avgBpm == null ? '—' : String(Math.round(m.avgBpm)), false],
+  ['statMax',      'Máxima',         (m) => m.maxBpm == null ? '—' : String(m.maxBpm), false],
+  ['statMin',      'Mínima',         (m) => m.minBpm == null ? '—' : String(m.minBpm), false],
+  ['statKcal',     'Calorías',       (m) => m.kcalTotal == null ? '—' : String(Math.round(m.kcalTotal)), true],
+  ['statKcalMin',  'kcal/min',       (m) => m.kcalPerMin == null ? '—' : m.kcalPerMin.toFixed(1), false],
+  ['statReserve',  '% reserva',      (m) => m.pctReserve == null ? '—' : Math.round(m.pctReserve) + '%', true],
+  ['statEdwards',  'TRIMP Edwards',  (m) => m.edwardsTrimp == null ? '—' : m.edwardsTrimp.toFixed(1), true],
+  ['statBanister', 'TRIMP Banister', (m) => m.banisterTrimp == null ? '—' : m.banisterTrimp.toFixed(1), true],
+  ['statDrift',    'Deriva',         (m) => m.driftPct == null ? '—'
+    : (m.driftPct >= 0 ? '+' : '') + m.driftPct.toFixed(1) + '%', false],
+];
+$('cards').innerHTML = CARD_DEFS.map(([id, label, , hot]) => `
+  <section class="stat${hot ? ' hot' : ''}">
+    <div class="v" id="${id}">—</div><div class="k">${label}</div>
+  </section>`).join('');
+
+$('zones').innerHTML = ZONES.map((z) => `
+  <div class="zrow">
+    <span class="zname" style="color:${z[1]}">${z[0]}</span>
+    <div class="zbar"><div class="zfill" style="background:${z[1]};
+      box-shadow:0 0 3cqw ${z[1]}"></div></div>
+    <span class="ztime">00:00</span>
+  </div>`).join('');
+
+// --- Estado ---
+let samples = [];
+let lastSampleAt = 0;
+let simulated = false;
+let sessionMaxBpm = 0;
+let chartDirty = true;
+
+function addSample(s, { fromHistory = false } = {}) {
+  samples.push(s);
+  if (s.bpm > sessionMaxBpm) sessionMaxBpm = s.bpm;
+  engine.add(s.bpm, s.ts);
+  chartDirty = true;
+  if (!fromHistory) {
+    lastSampleAt = Date.now();
+    simulated = s.source === 'simulator';
+    renderStats();
+  }
+}
+
+function renderStats() {
+  const m = engine.snapshot();
+  if (!m.count) return;
+  for (const [id, , format] of CARD_DEFS) $(id).textContent = format(m);
+  $('elapsed').textContent = fmtClock(Math.max(0, m.durationSec));
+  $('pct').textContent = m.pctMax == null ? '— % FC máx'
+    : Math.round(m.pctMax) + '% FC máx';
+  const total = m.zoneSeconds.reduce((a, b) => a + b, 0) || 1;
+  document.querySelectorAll('.zfill').forEach((el, i) => {
+    el.style.width = (100 * m.zoneSeconds[i] / total) + '%';
+  });
+  document.querySelectorAll('.ztime').forEach((el, i) => {
+    el.textContent = fmtClock(m.zoneSeconds[i]);
+  });
+  renderTrend(m);
+}
+
+function renderTrend(m) {
+  const el = $('trend');
+  const last = samples[samples.length - 1];
+  if (!last || m.durationSec < 65) { el.textContent = ''; el.className = 'trend'; return; }
+  const targetTs = last.ts - 60000;
+  let lo = 0, hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].ts < targetTs) lo = mid + 1; else hi = mid;
+  }
+  const delta = last.bpm - samples[lo].bpm;
+  if (delta === 0) { el.textContent = '— 0/min'; el.className = 'trend'; return; }
+  el.textContent = `${delta > 0 ? '▲ +' : '▼ '}${delta} bpm/min`;
+  el.className = 'trend ' + (delta > 0 ? 'up' : 'down');
+}
+
+// --- Animación: BPM interpolado, latido y color de zona ---
+let shownBpm = null;
+let zoneRgb = ZONE_RGB[2].slice();
+let beatPhase = 0;
+let viewEnd = null;
+let lastFrame = performance.now();
+let chartFrameSkip = false;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+  const last = samples[samples.length - 1];
+  const lerpK = 1 - Math.exp(-dt * 7);
+  const fresh = lastSampleAt && Date.now() - lastSampleAt < 6000;
+
+  if (last) {
+    shownBpm = shownBpm == null ? last.bpm : shownBpm + (last.bpm - shownBpm) * lerpK;
+    if (Math.abs(last.bpm - shownBpm) < 0.05) shownBpm = last.bpm;
+    const bpmText = String(Math.round(shownBpm));
+    if ($('bpm').textContent !== bpmText) $('bpm').textContent = bpmText;
+    $('bpm').classList.toggle('stale', !fresh);
+
+    beatPhase = (beatPhase + dt * last.bpm / 60) % 1;
+    const pulse = fresh ? Math.exp(-beatPhase * 6) : 0;
+    $('heart').style.transform = `scale(${1 + 0.32 * pulse})`;
+    $('bpm').style.transform = `scale(${1 + 0.022 * pulse})`;
+
+    const target = ZONE_RGB[zoneIndex(last.bpm)];
+    let changed = false;
+    for (let i = 0; i < 3; i++) {
+      const next = zoneRgb[i] + (target[i] - zoneRgb[i]) * lerpK;
+      if (Math.abs(next - zoneRgb[i]) > 0.05) changed = true;
+      zoneRgb[i] = next;
+    }
+    if (changed) {
+      document.documentElement.style.setProperty('--zone-color',
+        `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`);
+    }
+    const zoneName = fresh ? ZONES[zoneIndex(last.bpm)][0] : 'sin señal';
+    if ($('zone').textContent !== zoneName) $('zone').textContent = zoneName;
+
+    viewEnd = viewEnd == null ? last.ts : viewEnd + (last.ts - viewEnd) * lerpK;
+    chartDirty = true;
+  }
+
+  chartFrameSkip = !chartFrameSkip;
+  if (chartDirty && chartFrameSkip) { drawChart(); chartDirty = false; }
+}
+requestAnimationFrame(animate);
+
+// --- Gráfica neón (canvas, sin librerías) ---
+const canvas = $('chart');
+const zoneColorCss = () => `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`;
+
+function drawChart() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (samples.length < 2) {
+    ctx.fillStyle = '#8b96a5';
+    ctx.font = `600 ${Math.max(13, w * 0.042)}px system-ui`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Esperando señal del reloj…', w / 2, h / 2);
+    return;
+  }
+  const padL = w * 0.11, padR = w * 0.13, padT = h * 0.07, padB = h * 0.11;
+  const WINDOW_MS = 10 * 60000;
+  const t1 = Math.max(viewEnd ?? samples[samples.length - 1].ts,
+                      samples[0].ts + 60000);
+  const t0 = Math.max(samples[0].ts, t1 - WINDOW_MS);
+  const yMax = Math.max(maxHr(), sessionMaxBpm + 5);
+  const yMin = 40;
+  const X = (ts) => padL + (w - padL - padR) * (ts - t0) / (t1 - t0);
+  const Y = (bpm) => padT + (h - padT - padB) * (1 - (bpm - yMin) / (yMax - yMin));
+
+  ZONES.forEach((z, i) => {
+    const from = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const to = i + 1 < ZONES.length ? ZONE_THRESHOLDS[i + 1] * maxHr() : yMax;
+    if (to <= yMin) return;
+    ctx.fillStyle = z[1] + '14';
+    ctx.fillRect(padL, Y(Math.min(to, yMax)), w - padL - padR,
+                 Y(from) - Y(Math.min(to, yMax)));
+  });
+  ctx.fillStyle = '#8b96a5';
+  ctx.font = `${Math.max(10, w * 0.03)}px system-ui`;
+  ctx.textAlign = 'right';
+  for (let bpm = 60; bpm <= yMax; bpm += 30) ctx.fillText(bpm, padL - 6, Y(bpm) + 4);
+  ctx.textAlign = 'center';
+  const totalMin = (t1 - t0) / 60000;
+  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : totalMin > 6 ? 2 : 1;
+  const startMin = Math.ceil((t0 - samples[0].ts) / 60000 / stepMin) * stepMin;
+  for (let m = startMin; samples[0].ts + m * 60000 <= t1; m += stepMin) {
+    ctx.fillText(m + 'm', X(samples[0].ts + m * 60000), h - 6);
+  }
+
+  let start = samples.length - 1;
+  while (start > 0 && samples[start].ts > t0) start--;
+  const visible = samples.slice(start);
+  if (visible.length < 2) return;
+
+  const grad = ctx.createLinearGradient(0, Y(yMax), 0, Y(yMin));
+  ZONES.forEach((z, i) => {
+    const bpmAt = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const stop = Math.min(1, Math.max(0, (yMax - bpmAt) / (yMax - yMin)));
+    grad.addColorStop(stop, z[1]);
+  });
+  const tracePath = () => {
+    ctx.beginPath();
+    visible.forEach((s, i) => {
+      const x = X(s.ts), y = Y(s.bpm);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+  };
+
+  tracePath();
+  ctx.lineTo(X(visible[visible.length - 1].ts), Y(yMin));
+  ctx.lineTo(X(visible[0].ts), Y(yMin));
+  ctx.closePath();
+  const areaGrad = ctx.createLinearGradient(0, padT, 0, h - padB);
+  const zc = zoneColorCss();
+  areaGrad.addColorStop(0, zc.replace('rgb', 'rgba').replace(')', ',0.34)'));
+  areaGrad.addColorStop(1, zc.replace('rgb', 'rgba').replace(')', ',0)'));
+  ctx.fillStyle = areaGrad;
+  ctx.fill();
+
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  tracePath();
+  ctx.strokeStyle = grad;
+  ctx.globalAlpha = 0.38;
+  ctx.lineWidth = Math.max(8, w * 0.032);
+  ctx.shadowColor = zc;
+  ctx.shadowBlur = 26;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  tracePath();
+  ctx.lineWidth = Math.max(3, w * 0.01);
+  ctx.shadowBlur = 15;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  const last = visible[visible.length - 1];
+  const lx = X(last.ts), ly = Y(last.bpm);
+  const pulse = Math.exp(-beatPhase * 6);
+  ctx.strokeStyle = zc; ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.55 * pulse;
+  ctx.beginPath(); ctx.arc(lx, ly, 9 + 13 * (1 - pulse), 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = zc; ctx.shadowBlur = 20;
+  ctx.beginPath(); ctx.arc(lx, ly, 5.5 + 2.5 * pulse, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+window.addEventListener('resize', () => { chartDirty = true; });
+
+// --- Ubicación / entorno (mapa) ---
+// El panel solo aparece cuando llegan datos de ubicación recientes; si el
+// puente los desactiva o dejan de llegar, se oculta y la gráfica crece.
+let lastLocationAt = 0;
+let lastEnvAt = 0;
+let leafletMap = null, leafletMarker = null, leafletLoading = false;
+
+function loadLeaflet(cb) {
+  if (window.L) { cb(); return; }
+  if (leafletLoading) { setTimeout(() => loadLeaflet(cb), 300); return; }
+  leafletLoading = true;
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+  document.head.appendChild(css);
+  const js = document.createElement('script');
+  js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  js.onload = () => { leafletLoading = false; cb(); };
+  js.onerror = () => { leafletLoading = false; /* sin internet: solo texto */ };
+  document.head.appendChild(js);
+}
+
+function showLocation(loc) {
+  lastLocationAt = Date.now();
+  const panel = $('envPanel');
+  const wasHidden = panel.hidden;
+  panel.hidden = false;
+  $('envAlt').textContent = loc.alt == null ? '—' : Math.round(loc.alt) + ' m';
+  $('envSpeed').textContent = loc.speed == null ? '—'
+    : (loc.speed * 3.6).toFixed(1) + ' km/h';
+  $('envPace').textContent = loc.speed != null && loc.speed > 0.5
+    ? fmtClock(1000 / loc.speed) + ' /km' : '—';
+  $('envCoords').textContent =
+    `${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}` +
+    (loc.accuracy != null ? ` · ±${Math.round(loc.accuracy)} m` : '');
+  loadLeaflet(() => {
+    if (!window.L) return;
+    if (!leafletMap) {
+      leafletMap = L.map('map', {
+        zoomControl: false, attributionControl: true,
+        dragging: false, scrollWheelZoom: false, doubleClickZoom: false,
+        touchZoom: false, keyboard: false,
+      }).setView([loc.lat, loc.lon], 16);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap',
+      }).addTo(leafletMap);
+      leafletMarker = L.marker([loc.lat, loc.lon], {
+        icon: L.divIcon({ className: '', html: '<div class="glow-dot"></div>',
+                          iconSize: [18, 18], iconAnchor: [9, 9] }),
+        interactive: false,
+      }).addTo(leafletMap);
+    } else {
+      leafletMarker.setLatLng([loc.lat, loc.lon]);
+      leafletMap.panTo([loc.lat, loc.lon], { animate: true });
+    }
+    if (wasHidden) setTimeout(() => leafletMap.invalidateSize(), 60);
+  });
+  chartDirty = true;
+}
+
+function hideLocation() {
+  lastLocationAt = 0;
+  $('envPanel').hidden = true;
+  chartDirty = true;
+}
+
+function showEnv(env) {
+  lastEnvAt = Date.now();
+  if (env.tempC != null) {
+    $('envTemp').textContent = env.tempC.toFixed(1) + ' °C';
+  }
+}
+
+// --- WebSocket con reconexión automática ---
+let ws = null, retryMs = 1000;
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}`);
+  ws.onopen = () => { retryMs = 1000; };
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'history') {
+      samples = []; engine.reset(); sessionMaxBpm = 0;
+      shownBpm = null; viewEnd = null;
+      msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
+      const last = samples[samples.length - 1];
+      if (last) {
+        simulated = last.source === 'simulator';
+        lastSampleAt = Date.now();
+        renderStats();
+      }
+      chartDirty = true;
+    } else if (msg.type === 'hr') {
+      addSample(msg);
+    } else if (msg.type === 'location') {
+      if (msg.state === 'off') hideLocation();
+      else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon)) showLocation(msg);
+    } else if (msg.type === 'env') {
+      showEnv(msg);
+    }
+  };
+  ws.onclose = () => {
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(15000, retryMs * 2);
+  };
+  ws.onerror = () => ws.close();
+}
+connect();
+
+// Badge LIVE pulsante solo con señal fresca; sin señal se apaga (gris).
+// La ubicación se oculta si deja de llegar por más de 30 s.
+setInterval(() => {
+  const badge = $('liveBadge');
+  const fresh = lastSampleAt && Date.now() - lastSampleAt < 6000;
+  badge.classList.toggle('stale', !fresh);
+  badge.classList.toggle('sim', !!fresh && simulated);
+  $('liveText').textContent = fresh && simulated ? 'SIMULADO' : 'EN VIVO';
+  if (lastLocationAt && Date.now() - lastLocationAt > 30000) hideLocation();
+  if (lastEnvAt && Date.now() - lastEnvAt > 60000) {
+    $('envTemp').textContent = '—';
+    lastEnvAt = 0;
+  }
+}, 1000);
+</script>
+</body>
+</html>

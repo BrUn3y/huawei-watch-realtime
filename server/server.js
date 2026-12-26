@@ -118,6 +118,7 @@ const server = http.createServer((req, res) => {
   if (pathname === '/') pathname = '/dashboard.html';
   if (pathname === '/bridge') pathname = '/bridge.html';
   if (pathname === '/dashboard') pathname = '/dashboard.html';
+  if (pathname === '/live') pathname = '/live.html';
 
   const filePath = path.normalize(path.join(PUBLIC_DIR, pathname));
   if (!filePath.startsWith(PUBLIC_DIR)) {
@@ -191,6 +192,7 @@ wss.on('close', () => clearInterval(heartbeat));
 server.listen(PORT, () => {
   console.log(`huawei-watch-realtime escuchando en http://localhost:${PORT}`);
   console.log(`  dashboard: http://localhost:${PORT}/`);
+  console.log(`  live 9:16: http://localhost:${PORT}/live`);
   console.log(`  puente:    http://localhost:${PORT}/bridge`);
   console.log(`  salud:     http://localhost:${PORT}/health`);
   const lanIp = detectLanIp();
