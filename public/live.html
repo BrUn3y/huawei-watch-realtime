@@ -721,6 +721,7 @@ function showLocation(loc) {
   const panel = $('envPanel');
   const wasHidden = panel.hidden;
   panel.hidden = false;
+  $('map').style.display = '';
   $('envAlt').textContent = loc.alt == null ? '—' : Math.round(loc.alt) + ' m';
   $('envSpeed').textContent = loc.speed == null ? '—'
     : (loc.speed * 3.6).toFixed(1) + ' km/h';
@@ -766,6 +767,13 @@ function showEnv(env) {
   if (env.tempC != null) {
     $('envTemp').textContent = env.tempC.toFixed(1) + ' °C';
   }
+  // Temperatura sin ubicación todavía (GPS buscando señal): mostrar el
+  // panel sin mapa para que el dato no se pierda.
+  if ($('envPanel').hidden) {
+    $('envPanel').hidden = false;
+    $('map').style.display = 'none';
+    chartDirty = true;
+  }
 }
 
 // --- WebSocket con reconexión automática ---
@@ -791,9 +799,10 @@ function connect() {
       addSample(msg);
     } else if (msg.type === 'location') {
       if (msg.state === 'off') hideLocation();
-      else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon)) showLocation(msg);
+      else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon) &&
+               Date.now() - (msg.ts || 0) < 60000) showLocation(msg);
     } else if (msg.type === 'env') {
-      showEnv(msg);
+      if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
     }
   };
   ws.onclose = () => {
@@ -813,9 +822,10 @@ setInterval(() => {
   badge.classList.toggle('sim', !!fresh && simulated);
   $('liveText').textContent = fresh && simulated ? 'SIMULADO' : 'EN VIVO';
   if (lastLocationAt && Date.now() - lastLocationAt > 30000) hideLocation();
-  if (lastEnvAt && Date.now() - lastEnvAt > 60000) {
+  if (lastEnvAt && Date.now() - lastEnvAt > 120000) {
     $('envTemp').textContent = '—';
     lastEnvAt = 0;
+    if (!lastLocationAt) { $('envPanel').hidden = true; chartDirty = true; }
   }
 }, 1000);
 </script>

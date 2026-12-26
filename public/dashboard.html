@@ -253,6 +253,46 @@
   .log-list:not(.show-samples) .log-row.sample { display: none; }
   .log-empty { color: var(--muted); padding: 8px 0; }
 
+  /* Mapa + entorno: solo aparece con ubicación fresca del celular */
+  .env-panel { overflow: hidden; }
+  .env-panel[hidden] { display: none; }
+  .env-body { display: flex; }
+  #map { flex: 1; height: 240px; background: #0e1219; min-width: 0; }
+  .env-side {
+    width: 230px; flex: none; padding: 14px 16px;
+    display: flex; flex-direction: column; justify-content: center; gap: 12px;
+  }
+  .env-stat { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .env-stat .v { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .env-stat .k { color: var(--muted); font-size: .68rem; letter-spacing: .1em;
+    text-transform: uppercase; }
+  .env-coords { color: var(--muted); font-family: ui-monospace, Menlo, monospace;
+    font-size: .78rem; }
+  .glow-dot {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--zone-color);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--zone-color) 35%, transparent),
+                0 0 22px 8px color-mix(in srgb, var(--zone-color) 80%, transparent);
+    animation: dotPulse 1.4s ease-in-out infinite;
+  }
+  @keyframes dotPulse {
+    0%, 100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--zone-color) 35%, transparent),
+                           0 0 16px 5px color-mix(in srgb, var(--zone-color) 70%, transparent); }
+    50%      { box-shadow: 0 0 0 10px color-mix(in srgb, var(--zone-color) 18%, transparent),
+                           0 0 28px 12px color-mix(in srgb, var(--zone-color) 90%, transparent); }
+  }
+  .leaflet-container { background: #0e1219; font: inherit; }
+  .leaflet-control-attribution {
+    background: rgba(0,0,0,.55) !important; color: #8b96a5 !important;
+    font-size: 10px !important;
+  }
+  .leaflet-control-attribution a { color: #8b96a5 !important; }
+  @media (max-width: 700px) {
+    .env-body { flex-direction: column; }
+    #map { height: 200px; flex: none; }
+    .env-side { width: auto; }
+  }
+
   footer { color: var(--muted); font-size: .78rem; text-align: center; }
   footer a { color: var(--z2); }
 </style>
@@ -303,6 +343,19 @@
   <div class="spark-strip">
     <span class="spark-label">SESIÓN COMPLETA</span>
     <canvas id="spark"></canvas>
+  </div>
+</section>
+
+<section class="panel env-panel" id="envPanel" hidden>
+  <div class="env-body">
+    <div id="map"></div>
+    <div class="env-side">
+      <div class="env-stat"><span class="k">Altitud</span><span class="v" id="envAlt">—</span></div>
+      <div class="env-stat"><span class="k">Temperatura</span><span class="v" id="envTemp">—</span></div>
+      <div class="env-stat"><span class="k">Velocidad</span><span class="v" id="envSpeed">—</span></div>
+      <div class="env-stat"><span class="k">Ritmo</span><span class="v" id="envPace">—</span></div>
+      <div class="env-coords" id="envCoords"></div>
+    </div>
   </div>
 </section>
 
@@ -1112,6 +1165,15 @@ function connect() {
       chartDirty = true; sparkDirty = true;
     } else if (msg.type === 'hr') {
       addSample(msg);
+    } else if (msg.type === 'location') {
+      if (msg.state === 'off') {
+        hideLocation('Ubicación compartida desactivada (mapa oculto)');
+      } else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon) &&
+                 Date.now() - (msg.ts || 0) < 60000) {
+        showLocation(msg);
+      }
+    } else if (msg.type === 'env') {
+      if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
     }
   };
   ws.onclose = () => {
@@ -1127,6 +1189,14 @@ connect();
 
 // Estado "en vivo / sin señal" según frescura de la última muestra
 setInterval(() => {
+  if (lastLocationAt && Date.now() - lastLocationAt > 30000) {
+    hideLocation('Ubicación sin actualizar por 30 s (mapa oculto)');
+  }
+  if (lastEnvAt && Date.now() - lastEnvAt > 120000) {
+    $('envTemp').textContent = '—';
+    lastEnvAt = 0;
+    if (!lastLocationAt) $('envPanel').hidden = true;
+  }
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const age = Date.now() - lastSampleAt;
   if (lastSampleAt && age < 6000) setBadge(simulated ? 'en vivo (simulador)' : '● EN VIVO', 'live');
@@ -1139,6 +1209,90 @@ setInterval(() => {
   }
   else setBadge('conectado · esperando señal', '');
 }, 1000);
+
+// --- Ubicación / entorno (mapa) ---
+// El panel solo aparece cuando el celular comparte ubicación (interruptor
+// en la app, apagado por defecto). Si se desactiva o deja de llegar por
+// más de 30 s, se oculta. Leaflet + OpenStreetMap se cargan bajo demanda
+// desde CDN; sin internet el panel muestra los datos en texto y el mapa
+// queda vacío (degradación con gracia).
+let lastLocationAt = 0;
+let lastEnvAt = 0;
+let leafletMap = null, leafletMarker = null, leafletLoading = false;
+
+function loadLeaflet(cb) {
+  if (window.L) { cb(); return; }
+  if (leafletLoading) { setTimeout(() => loadLeaflet(cb), 300); return; }
+  leafletLoading = true;
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+  document.head.appendChild(css);
+  const js = document.createElement('script');
+  js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  js.onload = () => { leafletLoading = false; cb(); };
+  js.onerror = () => { leafletLoading = false; /* sin internet: solo texto */ };
+  document.head.appendChild(js);
+}
+
+function showLocation(loc) {
+  const first = !lastLocationAt;
+  lastLocationAt = Date.now();
+  const panel = $('envPanel');
+  const wasHidden = panel.hidden;
+  panel.hidden = false;
+  $('map').style.display = '';
+  $('envAlt').textContent = loc.alt == null ? '—' : Math.round(loc.alt) + ' m';
+  $('envSpeed').textContent = loc.speed == null ? '—'
+    : (loc.speed * 3.6).toFixed(1) + ' km/h';
+  $('envPace').textContent = loc.speed != null && loc.speed > 0.5
+    ? fmtClock(1000 / loc.speed) + ' /km' : '—';
+  $('envCoords').textContent =
+    `${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}` +
+    (loc.accuracy != null ? ` · ±${Math.round(loc.accuracy)} m` : '');
+  if (first) logEvent('signal', 'Ubicación compartida activada (mapa visible)');
+  loadLeaflet(() => {
+    if (!window.L) return;
+    if (!leafletMap) {
+      leafletMap = L.map('map', { zoomControl: false })
+        .setView([loc.lat, loc.lon], 16);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap contributors',
+      }).addTo(leafletMap);
+      leafletMarker = L.marker([loc.lat, loc.lon], {
+        icon: L.divIcon({ className: '', html: '<div class="glow-dot"></div>',
+                          iconSize: [18, 18], iconAnchor: [9, 9] }),
+        interactive: false,
+      }).addTo(leafletMap);
+    } else {
+      leafletMarker.setLatLng([loc.lat, loc.lon]);
+      leafletMap.panTo([loc.lat, loc.lon], { animate: true });
+    }
+    if (wasHidden) setTimeout(() => leafletMap.invalidateSize(), 60);
+  });
+}
+
+function hideLocation(reason) {
+  if (!lastLocationAt && $('envPanel').hidden) return;
+  lastLocationAt = 0;
+  lastEnvAt = 0;
+  $('envPanel').hidden = true;
+  if (reason) logEvent('signal', reason);
+}
+
+function showEnv(env) {
+  lastEnvAt = Date.now();
+  if (env.tempC != null) {
+    $('envTemp').textContent = env.tempC.toFixed(1) + ' °C';
+  }
+  // Temperatura sin ubicación todavía (GPS buscando señal): mostrar el
+  // panel sin mapa para que el dato no se pierda.
+  if ($('envPanel').hidden) {
+    $('envPanel').hidden = false;
+    $('map').style.display = 'none';
+  }
+}
 
 // --- QR de conexión para la app ---
 // El servidor dice en /health qué URL debe usar la app (ws://IP-LAN:puerto en

@@ -24,6 +24,17 @@ object BridgeState {
     @Volatile var profile: Profile = Profile.DEFAULT
     @Volatile var profileVersion: Int = 0
 
+    /**
+     * Compartir ubicación + temperatura (apagado por defecto). MainActivity
+     * lo cambia con el interruptor y avisa al servicio por intent; el
+     * servicio publica aquí el estado para la UI: última posición legible,
+     * temperatura y si el celular tiene sensor de temperatura ambiente.
+     */
+    @Volatile var shareLocation: Boolean = false
+    @Volatile var locationStatus: String? = null
+    @Volatile var tempC: Double? = null
+    @Volatile var hasTempSensor: Boolean? = null
+
     /** Lo invoca el servicio tras cada cambio; la UI decide el hilo. */
     @Volatile var listener: (() -> Unit)? = null
 

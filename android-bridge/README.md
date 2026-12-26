@@ -96,14 +96,32 @@ momento. Fórmulas y límites en el
 |---|---|
 | `BLUETOOTH_SCAN` (Android 12+, con `neverForLocation`) | Encontrar el reloj por BLE. No se usa para ubicarte. |
 | `BLUETOOTH_CONNECT` (Android 12+) | Conectarse al reloj y leer `0x2A37`. También es el permiso que habilita el servicio en primer plano tipo `connectedDevice`. |
-| `ACCESS_FINE_LOCATION` (solo Android ≤ 11) | En esas versiones Android exige ubicación para escanear BLE. En 12+ no se pide. |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | En Android ≤ 11, escanear BLE exige ubicación. En 12+ solo se pide si activas «Compartir ubicación» (GPS + altitud para el mapa del dashboard/live). |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Seguir corriendo con la pantalla apagada. |
+| `FOREGROUND_SERVICE_LOCATION` | Tipo de servicio adicional solo mientras «Compartir ubicación» está activo con permiso concedido. |
 | `POST_NOTIFICATIONS` (Android 13+) | La notificación persistente con tu BPM/estado. Si lo niegas, el puente igual funciona. |
 | `INTERNET` / `ACCESS_NETWORK_STATE` | El WebSocket al servidor. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Botón opcional para salir de la optimización de batería (ver limitaciones). |
 
 No se usa WakeLock: el servicio en primer plano basta para recibir los
 callbacks BLE y mantener el socket con la pantalla apagada.
+
+## Compartir ubicación y temperatura (opcional)
+
+El interruptor **Compartir ubicación y temperatura** viene **apagado**.
+Si lo activas (Android pedirá el permiso de ubicación en ese momento; si
+lo niegas, el interruptor vuelve a apagado), la app envía al servidor tu
+GPS con altitud y velocidad cada ~2 s, y la temperatura ambiente del
+sensor del celular **si tiene uno** — la mayoría de celulares no trae
+sensor de temperatura ambiente, y en ese caso la app lo dice en pantalla
+y no envía ninguna temperatura inventada. El dashboard y la vista
+vertical `/live` muestran entonces un mapa (Leaflet + OpenStreetMap) con
+un punto brillante en tu posición, altitud, temperatura, velocidad y
+ritmo. Al apagar el interruptor, la app avisa al servidor y el mapa se
+oculta al instante; también se oculta solo si los datos dejan de llegar
+por 30 s. Puedes encenderlo/apagarlo con el puente corriendo, sin
+reiniciar la sesión. Ojo: el servidor no tiene autenticación, así que
+comparte ubicación solo en un servidor tuyo.
 
 ## Limitaciones honestas
 
