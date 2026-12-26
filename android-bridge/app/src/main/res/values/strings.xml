@@ -26,6 +26,8 @@
     <string name="chart_caption">Historial en vivo · últimos 10 min</string>
     <string name="chart_empty">Sin datos todavía</string>
     <string name="pct_max_format">%1$s%% FC máx</string>
+    <string name="gauge_label">% FC MÁX</string>
+    <string name="elapsed_format">sesión %1$s</string>
     <string name="settings_title">Ajustes personales</string>
     <string name="hint_age">Edad (años)</string>
     <string name="hint_weight">Peso (kg)</string>

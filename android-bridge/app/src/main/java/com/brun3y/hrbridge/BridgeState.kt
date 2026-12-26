@@ -27,6 +27,15 @@ object BridgeState {
     /** Lo invoca el servicio tras cada cambio; la UI decide el hilo. */
     @Volatile var listener: (() -> Unit)? = null
 
+    /**
+     * Historial para la gráfica (epoch ms, bpm), últimos ~12 min. Vive aquí
+     * y no en MainActivity para que sobreviva la recreación de la actividad
+     * al girar el celular (vertical ↔ horizontal estilo dashboard): la
+     * gráfica no se vacía y la sesión no se reinicia. Solo lo toca el hilo
+     * de UI desde MainActivity.
+     */
+    val chartHistory = mutableListOf<Pair<Long, Int>>()
+
     fun notifyChanged() {
         listener?.invoke()
     }

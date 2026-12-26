@@ -59,6 +59,11 @@
              local (p. ej. ws://192.168.1.10:8080) para probar en casa.
              En internet usa siempre wss://. -->
 
+        <!-- Sin configChanges a propósito: al girar, la actividad se recrea
+             y Android infla layout-land (modo horizontal estilo dashboard).
+             El estado no se pierde: el servicio en primer plano sigue
+             corriendo, BridgeState conserva BPM/métricas/historial de la
+             gráfica y la URL/perfil se releen de SharedPreferences. -->
         <activity
             android:name=".MainActivity"
             android:exported="true">

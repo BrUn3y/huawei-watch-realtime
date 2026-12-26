@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -16,6 +17,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -67,13 +69,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etRestHr: EditText
     private lateinit var etMaxHr: EditText
 
+    // Solo existen en layout-land (modo horizontal estilo dashboard); en
+    // vertical son null y todo su uso va protegido.
+    private var gaugeView: GaugeView? = null
+    private var tvTrend: TextView? = null
+    private var tvElapsed: TextView? = null
+
     private val metricValueViews = mutableListOf<TextView>()
     private val zoneBarFills = mutableListOf<View>()
     private val zoneTimeViews = mutableListOf<TextView>()
     private var loadingSettings = false
 
-    // Historial para la gráfica (epoch ms, bpm), últimos ~12 min.
-    private val history = mutableListOf<Pair<Long, Int>>()
+    // Historial para la gráfica: vive en BridgeState para sobrevivir la
+    // recreación al girar el celular sin vaciar la gráfica ni la sesión.
+    private val history: MutableList<Pair<Long, Int>>
+        get() = BridgeState.chartHistory
     private var lastHistoryTs = 0L
     private var prevRunning = false
     private var prevCount = 0
@@ -111,6 +121,14 @@ class MainActivity : AppCompatActivity() {
         spSex = findViewById(R.id.spSex)
         etRestHr = findViewById(R.id.etRestHr)
         etMaxHr = findViewById(R.id.etMaxHr)
+        gaugeView = findViewById(R.id.gaugeView)
+        tvTrend = findViewById(R.id.tvTrend)
+        tvElapsed = findViewById(R.id.tvElapsed)
+
+        // Reenganche tras girar: si el puente ya corría, no tratarlo como
+        // sesión nueva (eso vaciaría el historial compartido).
+        prevRunning = BridgeState.running
+        prevCount = BridgeState.metrics?.count ?: 0
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         etUrl.setText(prefs.getString(KEY_URL, ""))
@@ -162,6 +180,12 @@ class MainActivity : AppCompatActivity() {
      */
     private fun buildMetricCards() {
         val container = findViewById<LinearLayout>(R.id.metricsContainer)
+        if (resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
+        ) {
+            buildMetricStrip(container)
+            return
+        }
         val labels = listOf(
             "Duración", "% FC máxima", "% reserva cardíaca",
             "Promedio (bpm)", "Mínima (bpm)", "Máxima (bpm)",
@@ -209,6 +233,56 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             container.addView(row)
+        }
+    }
+
+    /**
+     * Franja compacta de métricas del modo horizontal, como la fila de
+     * tarjetas del dashboard web: las 13 métricas en una sola fila de
+     * celdas (valor grande, etiqueta corta debajo). El orden coincide con
+     * [metricValues], igual que las tarjetas verticales.
+     */
+    private fun buildMetricStrip(container: LinearLayout) {
+        val labels = listOf(
+            "Duración", "% FC máx", "% reserva", "Promedio", "Mínima",
+            "Máxima", "Edwards", "Banister", "kcal", "kcal/min", "Deriva",
+            "HRR60", "Reposo"
+        )
+        labels.forEach { label ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(2), 0, dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            }
+            val value = TextView(this).apply {
+                text = "—"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                textSize = 14f
+                setTextColor(
+                    ContextCompat.getColor(this@MainActivity, R.color.text_primary)
+                )
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            cell.addView(value)
+            cell.addView(TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                letterSpacing = 0.05f
+                textSize = 9f
+                isAllCaps = true
+                setTextColor(
+                    ContextCompat.getColor(this@MainActivity, R.color.text_muted)
+                )
+            })
+            container.addView(cell)
+            metricValueViews.add(value)
         }
     }
 
@@ -325,6 +399,13 @@ class MainActivity : AppCompatActivity() {
         hrChart.setData(history, currentColor)
         updateBeat(bpm)
 
+        // Solo horizontal (null en vertical): gauge, tendencia y sesión.
+        gaugeView?.setData(m?.pctMax, currentColor)
+        tvElapsed?.text = getString(
+            R.string.elapsed_format, fmtClock(m?.durationSec ?: 0.0)
+        )
+        updateTrend(m)
+
         val values = metricValues(m)
         metricValueViews.forEachIndexed { i, view -> view.text = values[i] }
         updateZoneBars(m)
@@ -348,6 +429,42 @@ class MainActivity : AppCompatActivity() {
         while (history.isNotEmpty() && history.first().first < cutoff) {
             history.removeAt(0)
         }
+    }
+
+    /**
+     * Tendencia vs hace 60 s, igual que el dashboard web: ▲ rojo si sube,
+     * ▼ verde si baja. Solo horizontal; sin 65 s de sesión no se muestra.
+     */
+    private fun updateTrend(m: MetricsSnapshot?) {
+        val view = tvTrend ?: return
+        val last = history.lastOrNull()
+        if (last == null || (m?.durationSec ?: 0.0) < 65.0) {
+            view.text = ""
+            return
+        }
+        val targetTs = last.first - 60_000L
+        // Primera muestra de hace ~60 s; si hay un hueco grande (pantalla
+        // apagada), la comparación no vale y se oculta.
+        val past = history.firstOrNull { it.first >= targetTs }
+        if (past == null || past.first > targetTs + 20_000L) {
+            view.text = ""
+            return
+        }
+        val delta = last.second - past.second
+        view.text = when {
+            delta > 0 -> "▲ +$delta bpm / min"
+            delta < 0 -> "▼ $delta bpm / min"
+            else -> "— 0 bpm / min"
+        }
+        view.setTextColor(
+            Color.parseColor(
+                when {
+                    delta > 0 -> ZONE_COLORS[4]
+                    delta < 0 -> ZONE_COLORS[2]
+                    else -> "#8b96a5"
+                }
+            )
+        )
     }
 
     private fun updateZoneBars(m: MetricsSnapshot?) {
@@ -376,6 +493,7 @@ class MainActivity : AppCompatActivity() {
         ivHeart.imageTintList = ColorStateList.valueOf(color)
         tvZone.backgroundTintList = ColorStateList.valueOf(color)
         btnToggle.backgroundTintList = ColorStateList.valueOf(color)
+        gaugeView?.setColor(color)
         hrChart.setData(history, color)
     }
 

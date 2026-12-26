@@ -73,7 +73,13 @@ cuántas muestras se han enviado en la sesión.
 
 La pantalla sigue el estilo del dashboard web: fondo negro, BPM gigante
 que late con el color de la zona, gráfica neón en vivo de los últimos
-10 minutos y tarjetas oscuras. Muestra las **métricas de la sesión** calculadas del
+10 minutos y tarjetas oscuras. **Al girar el celular a horizontal** se ve
+como el dashboard: gráfica protagonista a pantalla completa, BPM gigante
+encimado arriba a la izquierda, gauge circular de %FCmáx arriba a la
+derecha, tendencia vs hace 60 s y las métricas en una franja compacta
+abajo (URL, QR e Iniciar/Detener quedan en una fila discreta; los ajustes
+personales y las barras de zona se editan en vertical). Girar no reinicia
+la sesión: el servicio sigue corriendo y la gráfica conserva su historial. Muestra las **métricas de la sesión** calculadas del
 stream de BPM (duración, % FCmáx y % reserva, zona y tiempo por zona,
 promedio/mín/máx, TRIMP Edwards y Banister, calorías Keytel y kcal/min,
 deriva cardíaca, recuperación a 60 s y FC reposo de sesión), idénticas a
