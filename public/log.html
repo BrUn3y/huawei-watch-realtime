@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log en vivo — Huawei Watch GT 6 Pro</title>
+<style>
+  :root {
+    --bg: #000; --panel: rgba(10,13,18,.6); --panel-edge: #1b2330;
+    --text: #f2f5f9; --muted: #8b96a5;
+    --z1: #7d8aa0; --z2: #3fa7ff; --z3: #35d07f; --z4: #ffb02e; --z5: #ff4747;
+    --zone-color: #35d07f; /* lo actualiza JS con transición suave */
+    --glow: .25; --glow-period: 7s; /* intensidad y ritmo del fondo; los fija JS por zona */
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 10px; display: flex; flex-direction: column; gap: 10px; height: 100dvh;
+  }
+  /* Fondo ambiental: igual que el dashboard (más zona = más intenso y más rápido) */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(ellipse 80% 60% at 50% -5%, color-mix(in srgb, var(--zone-color) 55%, transparent), transparent 70%),
+      radial-gradient(ellipse 70% 50% at 50% 108%, color-mix(in srgb, var(--zone-color) 45%, transparent), transparent 70%),
+      radial-gradient(ellipse 45% 70% at -5% 50%, color-mix(in srgb, var(--zone-color) 35%, transparent), transparent 70%),
+      radial-gradient(ellipse 45% 70% at 105% 50%, color-mix(in srgb, var(--zone-color) 35%, transparent), transparent 70%);
+    opacity: var(--glow); transition: opacity 1.5s ease;
+    animation: ambient-breathe var(--glow-period) ease-in-out infinite alternate;
+  }
+  @keyframes ambient-breathe { from { transform: scale(1); } to { transform: scale(1.12); } }
+
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: .95rem; font-weight: 600; color: var(--muted); }
+  .badge {
+    font-size: .78rem; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+    background: var(--panel); color: var(--muted); border: 1px solid var(--panel-edge);
+  }
+  .badge.live { color: #000; background: var(--z3); border-color: var(--z3); }
+  .badge.stale { color: #000; background: var(--z4); border-color: var(--z4); }
+  .badge.zone { color: #000; background: var(--zone-color); border-color: var(--zone-color); }
+  .spacer { flex: 1; }
+  a.link {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--panel-edge);
+    border-radius: 999px; padding: 5px 14px; font-size: .85rem; text-decoration: none;
+  }
+  a.link:hover { color: var(--text); border-color: var(--zone-color); }
+
+  .log {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px;
+    background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 16px;
+    box-shadow: 0 0 42px color-mix(in srgb, var(--zone-color) 16%, transparent);
+    font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .line { display: flex; gap: 12px; white-space: pre-wrap; word-break: break-word; }
+  .time { color: var(--muted); flex: none; }
+  .lvl { flex: none; width: 4.5em; font-weight: 700; text-transform: uppercase; }
+  .line.info .lvl { color: var(--z2); }
+  .line.warn .lvl, .line.warn .msg { color: var(--z4); }
+  .line.error .lvl, .line.error .msg { color: var(--z5); }
+  .line.hr .lvl { color: var(--zone-color); }
+  .line.local .lvl { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧾 Log en vivo · Huawei Watch GT 6 Pro</h1>
+  <span id="connBadge" class="badge">conectando…</span>
+  <span id="bpmBadge" class="badge zone" hidden></span>
+  <span class="spacer"></span>
+  <a class="link" href="/">Dashboard</a>
+</header>
+
+<section id="log" class="log" aria-live="polite"></section>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+// Zonas (mismos umbrales y colores que el dashboard)
+const ZONE_THRESHOLDS = [0.00, 0.60, 0.70, 0.80, 0.90];
+const ZONES = [
+  ['Z1 · suave', '#7d8aa0'], ['Z2 · base', '#3fa7ff'], ['Z3 · aeróbico', '#35d07f'],
+  ['Z4 · umbral', '#ffb02e'], ['Z5 · máximo', '#ff4747'],
+];
+const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const ZONE_RGB = ZONES.map((z) => hexRgb(z[1]));
+function maxHr() { // FC máxima del perfil guardado por el dashboard
+  try {
+    const p = JSON.parse(localStorage.getItem('hrProfile'));
+    if (p && p.maxHr >= 120 && p.maxHr <= 230) return p.maxHr;
+  } catch { /* sin perfil: default */ }
+  return 190;
+}
+function zoneIndex(bpm) {
+  const pct = bpm / maxHr();
+  let idx = 0;
+  ZONE_THRESHOLDS.forEach((t, i) => { if (pct >= t) idx = i; });
+  return idx;
+}
+
+// --- Log ---
+const logEl = $('log');
+const MAX_LINES = 1000;
+function addLine({ ts, level, text, bpm }) {
+  const nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
+  const line = document.createElement('div');
+  line.className = 'line ' + level;
+  if (bpm != null) line.style.setProperty('--zone-color', ZONES[zoneIndex(bpm)][1]);
+  const time = document.createElement('span');
+  time.className = 'time';
+  const d = new Date(ts);
+  time.textContent = d.toLocaleTimeString('es-MX', { hour12: false }) +
+    '.' + String(d.getMilliseconds()).padStart(3, '0');
+  const lvl = document.createElement('span');
+  lvl.className = 'lvl'; lvl.textContent = level;
+  const msg = document.createElement('span');
+  msg.className = 'msg';
+  msg.textContent = bpm == null ? text
+    : `${text} · ${ZONES[zoneIndex(bpm)][0]} · ${Math.round(100 * bpm / maxHr())}% FCmáx`;
+  if (bpm != null) msg.style.color = 'var(--zone-color)';
+  line.append(time, lvl, msg);
+  logEl.appendChild(line);
+  while (logEl.childElementCount > MAX_LINES) logEl.removeChild(logEl.firstChild);
+  if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+}
+const localLine = (text) => addLine({ ts: Date.now(), level: 'local', text });
+
+// --- Fondo dinámico según la última FC ---
+let lastBpm = null;
+let zoneRgb = ZONE_RGB[2].slice();
+let glowZone = -1;
+let lastFrame = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+  if (lastBpm == null) return;
+  const lerpK = 1 - Math.exp(-dt * 7);
+  const zi = zoneIndex(lastBpm);
+  const target = ZONE_RGB[zi];
+  let changed = false;
+  for (let i = 0; i < 3; i++) {
+    const next = zoneRgb[i] + (target[i] - zoneRgb[i]) * lerpK;
+    if (Math.abs(next - zoneRgb[i]) > 0.05) changed = true;
+    zoneRgb[i] = next;
+  }
+  const root = document.documentElement.style;
+  if (changed) root.setProperty('--zone-color', `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`);
+  if (zi !== glowZone) { // el fondo se intensifica y acelera al subir de zona
+    glowZone = zi;
+    root.setProperty('--glow', [0.25, 0.4, 0.55, 0.75, 1][zi]);
+    root.setProperty('--glow-period', [7, 5, 3.5, 2, 1.2][zi] + 's');
+  }
+}
+requestAnimationFrame(animate);
+
+function setBpm(bpm) {
+  lastBpm = bpm;
+  const b = $('bpmBadge');
+  b.hidden = false;
+  b.textContent = `${bpm} bpm · ${ZONES[zoneIndex(bpm)][0]}`;
+}
+
+// --- WebSocket con reconexión automática ---
+let ws = null, retryMs = 1000;
+function setBadge(text, cls) {
+  const b = $('connBadge');
+  b.textContent = text;
+  b.className = 'badge' + (cls ? ' ' + cls : '');
+}
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}`);
+  ws.onopen = () => {
+    retryMs = 1000;
+    setBadge('conectado', 'live');
+    localLine('conectado al servidor');
+    ws.send(JSON.stringify({ type: 'subscribe-log' }));
+  };
+  ws.onmessage = (ev) => {
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'logs') msg.entries.forEach(addLine);
+    else if (msg.type === 'log') addLine(msg);
+    else if (msg.type === 'history') {
+      const last = msg.samples[msg.samples.length - 1];
+      if (last) setBpm(last.bpm);
+    } else if (msg.type === 'hr') setBpm(msg.bpm);
+  };
+  ws.onclose = () => {
+    setBadge('desconectado · reintentando…', 'stale');
+    localLine(`desconectado, reintento en ${Math.round(retryMs / 1000)} s`);
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(15000, retryMs * 2);
+  };
+  ws.onerror = () => ws.close();
+}
+connect();
+</script>
+</body>
+</html>

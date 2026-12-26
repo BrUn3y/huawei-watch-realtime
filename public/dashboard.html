@@ -6,10 +6,11 @@
 <title>FC en vivo — Huawei Watch GT 6 Pro</title>
 <style>
   :root {
-    --bg: #000; --panel: #0a0d12; --panel-edge: #1b2330;
+    --bg: #000; --panel: rgba(10,13,18,.6); --panel-edge: #1b2330;
     --text: #f2f5f9; --muted: #8b96a5;
     --z1: #7d8aa0; --z2: #3fa7ff; --z3: #35d07f; --z4: #ffb02e; --z5: #ff4747;
     --zone-color: #35d07f; /* lo actualiza JS con transición suave */
+    --glow: .25; --glow-period: 7s; /* intensidad y ritmo del fondo; los fija JS por zona */
   }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; }
@@ -17,8 +18,22 @@
     background: var(--bg); color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     padding: 10px; display: flex; flex-direction: column; gap: 10px;
-    background-image: radial-gradient(ellipse 90% 60% at 50% -10%,
-      color-mix(in srgb, var(--zone-color) 16%, transparent), transparent 70%);
+  }
+  /* Fondo ambiental: se tiñe con la zona; más zona = más intenso y más rápido.
+     Va detrás de los paneles (translúcidos) y no intercepta clics. */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(ellipse 80% 60% at 50% -5%, color-mix(in srgb, var(--zone-color) 55%, transparent), transparent 70%),
+      radial-gradient(ellipse 70% 50% at 50% 108%, color-mix(in srgb, var(--zone-color) 45%, transparent), transparent 70%),
+      radial-gradient(ellipse 45% 70% at -5% 50%, color-mix(in srgb, var(--zone-color) 35%, transparent), transparent 70%),
+      radial-gradient(ellipse 45% 70% at 105% 50%, color-mix(in srgb, var(--zone-color) 35%, transparent), transparent 70%);
+    opacity: var(--glow); transition: opacity 1.5s ease;
+    animation: ambient-breathe var(--glow-period) ease-in-out infinite alternate;
+  }
+  @keyframes ambient-breathe {
+    from { transform: scale(1); }
+    to   { transform: scale(1.12); }
   }
   @media (min-width: 1024px) {
     body { height: 100dvh; overflow: hidden; }
@@ -64,6 +79,7 @@
       radial-gradient(ellipse 46% 52% at 12% 8%, rgba(0,0,0,.72), transparent 70%),
       linear-gradient(to bottom, rgba(0,0,0,.35), transparent 26%);
   }
+  .chart-area { position: absolute; inset: 0; }
   #chart { position: absolute; inset: 0; width: 100%; height: 100%; }
   .chart-caption {
     position: absolute; left: 16px; bottom: 8px; z-index: 2; pointer-events: none;
@@ -78,7 +94,7 @@
   .heart { font-size: clamp(2.2rem, 4.5vw, 3.6rem); line-height: 1; color: var(--zone-color);
     filter: drop-shadow(0 0 14px var(--zone-color)); will-change: transform; }
   .bpm {
-    font-size: clamp(6rem, 15vw, 13rem); font-weight: 800; line-height: .95;
+    font-size: clamp(8rem, 22vw, 20rem); font-weight: 800; line-height: .95;
     font-variant-numeric: tabular-nums; color: var(--zone-color);
     text-shadow: 0 0 30px color-mix(in srgb, var(--zone-color) 85%, transparent),
                  0 0 90px color-mix(in srgb, var(--zone-color) 45%, transparent),
@@ -148,9 +164,34 @@
   .zfill { height: 100%; width: 0%; border-radius: 5px;
     transition: width .8s cubic-bezier(.2,.8,.25,1); }
 
+  /* Log del servidor como fondo difuminado detrás del BPM (solo escritorio) */
+  .log-bg { display: none; }
+
+  /* Escritorio: gráfica del tiempo a la izquierda, BPM a la derecha */
+  @media (min-width: 1024px) {
+    .chart-wrap { display: flex; }
+    .chart-wrap::before { display: none; }
+    .chart-area { position: relative; inset: auto; flex: 1; min-width: 0; }
+    .bpm-overlay { position: relative; top: auto; left: auto; flex: none; align-self: stretch; padding: 0 28px;
+      display: flex; flex-direction: column; justify-content: center; }
+    .bpm-row, .bpm-meta { position: relative; z-index: 1; }
+    .log-bg {
+      display: flex; flex-direction: column; justify-content: flex-end;
+      position: absolute; inset: 0; z-index: 0; overflow: hidden; padding: 8px 12px;
+      font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--muted); opacity: .45; filter: blur(1.6px);
+      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 25%);
+      mask-image: linear-gradient(to bottom, transparent, #000 25%);
+    }
+    .log-bg div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bpm-row { flex-direction: column; align-items: center; gap: 0; }
+    .bpm-meta { justify-content: center; }
+    .bpm { font-size: clamp(14.5rem, 32.8vw, 29rem); }
+  }
+
   @media (max-width: 1023px) {
     .hero { flex: none; height: 64dvh; min-height: 440px; }
-    .bpm { font-size: clamp(4.6rem, 24vw, 8rem); }
+    .bpm { font-size: clamp(6rem, 30vw, 10rem); }
     .gauge-wrap { width: 84px; height: 84px; }
     .gauge-pct { font-size: 1.1rem; }
     .cards { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
@@ -195,13 +236,16 @@
   <span id="connBadge" class="badge">conectando…</span>
   <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
   <span class="spacer"></span>
+  <button id="pngBtn" class="settings-btn" type="button" hidden>⬇ Descargar PNG</button>
+  <button id="stopBtn" class="settings-btn" type="button">■ Detener</button>
   <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
 
 <section class="panel hero">
   <div class="chart-wrap">
-    <canvas id="chart"></canvas>
+    <div class="chart-area"><canvas id="chart"></canvas></div>
     <div class="bpm-overlay">
+      <div id="logBg" class="log-bg" aria-hidden="true"></div>
       <div class="bpm-row">
         <div id="heart" class="heart">♥</div>
         <div id="bpm" class="bpm">--</div>
@@ -570,6 +614,7 @@ let lastSampleAt = 0;
 let simulated = false;
 let chartDirty = true, sparkDirty = true;
 let sessionMaxBpm = 0;
+let stopped = false;
 
 function addSample(s, { fromHistory = false } = {}) {
   samples.push(s);
@@ -635,6 +680,7 @@ let shownBpm = null;        // valor interpolado que se pinta
 let zoneRgb = ZONE_RGB[2].slice();
 let gaugeTarget = null, gaugeShown = null;
 let beatPhase = 0;          // 0..1 dentro del latido actual
+let glowZone = -1;          // zona con la que se fijó el fondo ambiental
 let viewEnd = null;         // borde derecho suavizado de la gráfica
 const gaugeArc = $('gaugeArc');
 const GAUGE_C = 2 * Math.PI * 58;
@@ -675,6 +721,13 @@ function animate(now) {
       document.documentElement.style.setProperty('--zone-color',
         `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`);
       chartDirty = true; // el glow sigue al color
+    }
+    const zi = zoneIndex(last.bpm);
+    if (zi !== glowZone) { // el fondo se intensifica y acelera al subir de zona
+      glowZone = zi;
+      const root = document.documentElement.style;
+      root.setProperty('--glow', [0.25, 0.4, 0.55, 0.75, 1][zi]);
+      root.setProperty('--glow-period', [7, 5, 3.5, 2, 1.2][zi] + 's');
     }
     const zoneName = ZONES[zoneIndex(last.bpm)][0];
     if ($('zone').textContent !== zoneName) $('zone').textContent = zoneName;
@@ -892,11 +945,27 @@ function setBadge(text, cls) {
   b.textContent = text;
   b.className = 'badge' + (cls ? ' ' + cls : '');
 }
+// Log del servidor, difuminado detrás del BPM
+const LOG_BG_LINES = 40;
+function addLogLine({ ts, text, bpm }) {
+  const box = $('logBg');
+  const line = document.createElement('div');
+  if (bpm != null) line.style.color = ZONES[zoneIndex(bpm)][1];
+  const extra = bpm == null ? ''
+    : ` · ${ZONES[zoneIndex(bpm)][0]} · ${Math.round(100 * bpm / maxHr())}% FCmáx`;
+  line.textContent = new Date(ts).toLocaleTimeString('es-MX', { hour12: false }) + '  ' + text + extra;
+  box.appendChild(line);
+  while (box.childElementCount > LOG_BG_LINES) box.removeChild(box.firstChild);
+}
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}`);
-  ws.onopen = () => { retryMs = 1000; setBadge('conectado · esperando señal', ''); };
+  ws.onopen = () => {
+    retryMs = 1000; setBadge('conectado · esperando señal', '');
+    ws.send(JSON.stringify({ type: 'subscribe-log' }));
+  };
   ws.onmessage = (ev) => {
+    if (stopped) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'history') {
       samples = []; engine.reset(); sessionMaxBpm = 0;
@@ -912,6 +981,11 @@ function connect() {
       chartDirty = true; sparkDirty = true;
     } else if (msg.type === 'hr') {
       addSample(msg);
+    } else if (msg.type === 'logs') {
+      $('logBg').textContent = '';
+      msg.entries.slice(-LOG_BG_LINES).forEach(addLogLine);
+    } else if (msg.type === 'log') {
+      addLogLine(msg);
     }
   };
   ws.onclose = () => {
@@ -925,12 +999,112 @@ connect();
 
 // Estado "en vivo / sin señal" según frescura de la última muestra
 setInterval(() => {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (stopped || !ws || ws.readyState !== WebSocket.OPEN) return;
   const age = Date.now() - lastSampleAt;
   if (lastSampleAt && age < 6000) setBadge(simulated ? 'en vivo (simulador)' : '● EN VIVO', 'live');
   else if (lastSampleAt) setBadge('sin señal hace ' + Math.round(age / 1000) + ' s', 'stale');
   else setBadge('conectado · esperando señal', '');
 }, 1000);
+
+// --- Detener sesión y descargar PNG de la actividad ---
+$('stopBtn').addEventListener('click', () => {
+  if (stopped || !samples.length) return;
+  stopped = true;
+  $('stopBtn').hidden = true;
+  $('pngBtn').hidden = false;
+  setBadge('sesión detenida', 'stale');
+});
+
+function buildActivityPng() {
+  const W = 1200, H = 780;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#05070a'; ctx.fillRect(0, 0, W, H);
+
+  const t0 = samples[0].ts, t1 = Math.max(samples[samples.length - 1].ts, t0 + 60000);
+  const fmtDate = (ts) => new Date(ts).toLocaleString('es-MX',
+    { dateStyle: 'medium', timeStyle: 'short' });
+  ctx.textAlign = 'left'; ctx.fillStyle = '#f2f5f9'; ctx.font = '700 28px system-ui';
+  ctx.fillText('Actividad · Huawei Watch GT 6 Pro', 40, 56);
+  ctx.fillStyle = '#8b96a5'; ctx.font = '16px system-ui';
+  ctx.fillText(`${fmtDate(t0)} → ${fmtDate(samples[samples.length - 1].ts)}`, 40, 84);
+
+  // Gráfica de la sesión completa
+  const cx = 90, cy = 110, cw = W - cx - 40, ch = 380;
+  const yMax = Math.max(maxHr(), sessionMaxBpm + 5), yMin = 40;
+  const X = (ts) => cx + cw * (ts - t0) / (t1 - t0);
+  const Y = (bpm) => cy + ch * (1 - (bpm - yMin) / (yMax - yMin));
+  ZONES.forEach((z, i) => {
+    const from = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const to = i + 1 < ZONES.length ? ZONE_THRESHOLDS[i + 1] * maxHr() : yMax;
+    if (to <= yMin) return;
+    ctx.fillStyle = z[1] + '22';
+    ctx.fillRect(cx, Y(Math.min(to, yMax)), cw, Y(from) - Y(Math.min(to, yMax)));
+  });
+  ctx.fillStyle = '#8b96a5'; ctx.font = '13px system-ui'; ctx.textAlign = 'right';
+  for (let b = 60; b <= yMax; b += 30) ctx.fillText(b, cx - 8, Y(b) + 4);
+  ctx.textAlign = 'center';
+  const totalMin = (t1 - t0) / 60000;
+  const stepMin = totalMin > 90 ? 15 : totalMin > 40 ? 10 : totalMin > 15 ? 5 : totalMin > 6 ? 2 : 1;
+  for (let m = 0; t0 + m * 60000 <= t1; m += stepMin) {
+    ctx.fillText(m + ' min', X(t0 + m * 60000), cy + ch + 20);
+  }
+  const grad = ctx.createLinearGradient(0, Y(yMax), 0, Y(yMin));
+  ZONES.forEach((z, i) => {
+    const bpmAt = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    grad.addColorStop(Math.min(1, Math.max(0, (yMax - bpmAt) / (yMax - yMin))), z[1]);
+  });
+  const step = Math.max(1, Math.floor(samples.length / cw));
+  ctx.beginPath();
+  for (let i = 0; i < samples.length; i += step) {
+    const x = X(samples[i].ts), y = Y(samples[i].bpm);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.lineTo(X(samples[samples.length - 1].ts), Y(samples[samples.length - 1].bpm));
+  ctx.strokeStyle = grad; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
+
+  // Métricas (mismo texto que las tarjetas del dashboard)
+  const cols = 6, gx = 40, gy = 530, gw = (W - 80) / cols, gh = 80;
+  CARD_DEFS.forEach(([id, label], i) => {
+    const x = gx + (i % cols) * gw, y = gy + Math.floor(i / cols) * gh;
+    ctx.fillStyle = '#0a0d12'; ctx.strokeStyle = '#1b2330'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(x + 4, y + 4, gw - 8, gh - 8, 10); ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f2f5f9'; ctx.font = '700 22px system-ui';
+    ctx.fillText($(id).textContent, x + gw / 2, y + 40);
+    ctx.fillStyle = '#8b96a5'; ctx.font = '11px system-ui';
+    ctx.fillText(label.toUpperCase(), x + gw / 2, y + 60);
+  });
+
+  // Tiempo por zona
+  const zy = 710, zw = (W - 80) / ZONES.length;
+  const times = document.querySelectorAll('.ztime');
+  const fills = document.querySelectorAll('.zfill');
+  ZONES.forEach((z, i) => {
+    const x = 40 + i * zw;
+    ctx.textAlign = 'left'; ctx.fillStyle = z[1]; ctx.font = '700 15px system-ui';
+    ctx.fillText(z[0], x + 8, zy + 20);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#8b96a5';
+    ctx.fillText(times[i].textContent, x + zw - 16, zy + 20);
+    ctx.fillStyle = '#0e1219'; ctx.fillRect(x + 8, zy + 32, zw - 24, 10);
+    ctx.fillStyle = z[1];
+    ctx.fillRect(x + 8, zy + 32, (zw - 24) * parseFloat(fills[i].style.width) / 100, 10);
+  });
+  return c;
+}
+
+$('pngBtn').addEventListener('click', () => {
+  buildActivityPng().toBlob((blob) => {
+    const a = document.createElement('a');
+    const d = new Date(samples[0].ts);
+    const p = (n) => String(n).padStart(2, '0');
+    a.download = `actividad-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.png`;
+    a.href = URL.createObjectURL(blob);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, 'image/png');
+});
 </script>
 </body>
 </html>
