@@ -28,8 +28,13 @@ server/            Node server (dependencies: ws, qrcode)
 public/
   dashboard.html   Full-screen neon dashboard: animated BPM with a heartbeat
                    pulse, glowing zone-gradient chart, %max HR gauge,
-                   sparkline, trend, computed-metric cards, and a QR code
-                   with the server address for the app to scan
+                   sparkline, trend, computed-metric cards, a QR code
+                   with the server address for the app to scan, and a
+                   session log (bridge connect/disconnect, zone changes,
+                   peaks, HRR60) downloadable as CSV/JSON
+  live.html        Vertical 9:16 view-only page for Instagram lives:
+                   pulsing LIVE badge, giant BPM, live chart, all session
+                   metrics and zone times, no controls at all
   bridge.html      Web Bluetooth bridge: watch (0x180D/0x2A37) -> WebSocket
 android-bridge/    Android bridge app: same BLE->WebSocket with the screen
                    off (foreground service), neon dashboard-style UI and QR
@@ -53,6 +58,8 @@ npm start
 ```
 
 - Dashboard: <http://localhost:8080/>
+- Live view (9:16, for Instagram): <http://localhost:8080/live> — display
+  only; it reads the personal profile you saved on the dashboard
 - Watch bridge: <http://localhost:8080/bridge> (Chrome, HTTPS or localhost)
 
 To connect the Android app without typing the IP, scan the **QR code** the

@@ -208,6 +208,51 @@
     margin-top: 16px; width: 100%; padding: 10px; border-radius: 10px; cursor: pointer;
     background: var(--zone-color); color: #000; border: none; font-weight: 800; font-size: .95rem;
   }
+  /* Log de sesión: cajón lateral con eventos y descarga CSV/JSON */
+  .log-drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 30;
+    width: min(430px, 94vw); display: flex; flex-direction: column;
+    background: rgba(8,11,16,.97); border-left: 1px solid var(--panel-edge);
+    box-shadow: -18px 0 44px rgba(0,0,0,.6);
+    transform: translateX(105%); transition: transform .35s cubic-bezier(.2,.8,.25,1);
+  }
+  .log-drawer.open { transform: none; }
+  .log-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 14px 16px; border-bottom: 1px solid var(--panel-edge);
+  }
+  .log-head h2 { font-size: 1rem; flex: 1; }
+  .log-controls {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 16px; border-bottom: 1px solid var(--panel-edge);
+  }
+  .log-controls label { color: var(--muted); font-size: .82rem;
+    display: flex; align-items: center; gap: 6px; margin-right: auto; }
+  .log-btn {
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--panel-edge); border-radius: 999px;
+    padding: 5px 13px; font-size: .82rem; font-weight: 700; cursor: pointer;
+  }
+  .log-btn:hover { border-color: var(--zone-color); color: var(--zone-color); }
+  .log-list {
+    flex: 1; overflow-y: auto; padding: 10px 16px 18px;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: .8rem; line-height: 1.55;
+  }
+  .log-row { display: flex; gap: 10px; padding: 2px 0; }
+  .log-time { color: var(--muted); flex: none; }
+  .log-kind { flex: none; width: 74px; font-weight: 700; text-transform: uppercase;
+    font-size: .68rem; letter-spacing: .06em; padding-top: 2px; }
+  .log-kind.ws { color: var(--z2); }
+  .log-kind.signal { color: var(--z3); }
+  .log-kind.zone { color: var(--z4); }
+  .log-kind.peak { color: var(--z5); }
+  .log-kind.hrr { color: #c792ea; }
+  .log-kind.sample { color: var(--muted); }
+  .log-kind.info { color: var(--muted); }
+  .log-list:not(.show-samples) .log-row.sample { display: none; }
+  .log-empty { color: var(--muted); padding: 8px 0; }
+
   footer { color: var(--muted); font-size: .78rem; text-align: center; }
   footer a { color: var(--z2); }
 </style>
@@ -218,6 +263,7 @@
   <span id="connBadge" class="badge">conectando…</span>
   <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
   <span class="spacer"></span>
+  <button id="logBtn" class="settings-btn" type="button" aria-expanded="false">☰ Log</button>
   <button id="qrBtn" class="settings-btn" type="button" aria-pressed="true">▦ QR app</button>
   <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
@@ -266,7 +312,23 @@
   <div class="zones" id="zones"></div>
 </section>
 
-<footer>Puente del reloj: <a href="/bridge">/bridge</a> · Sin reloj, prueba con <code>npm run simulate</code></footer>
+<footer>Puente del reloj: <a href="/bridge">/bridge</a> · Vista vertical para live: <a href="/live">/live</a> · Sin reloj, prueba con <code>npm run simulate</code></footer>
+
+<aside class="log-drawer" id="logDrawer" aria-label="Log de la sesión">
+  <div class="log-head">
+    <h2>Log de la sesión</h2>
+    <button id="logClose" class="log-btn" type="button">Cerrar ✕</button>
+  </div>
+  <div class="log-controls">
+    <label><input type="checkbox" id="logShowSamples"> Mostrar muestras</label>
+    <button id="logCsv" class="log-btn" type="button">⬇ CSV</button>
+    <button id="logJson" class="log-btn" type="button">⬇ JSON</button>
+    <button id="logClear" class="log-btn" type="button">Limpiar</button>
+  </div>
+  <div class="log-list" id="logList">
+    <div class="log-empty" id="logEmpty">Todavía no hay eventos. Conecta el puente o corre el simulador.</div>
+  </div>
+</aside>
 
 <div class="settings-overlay" id="settingsOverlay" hidden>
   <div class="settings-card" role="dialog" aria-label="Ajustes personales">
@@ -600,7 +662,86 @@ let simulated = false;
 let chartDirty = true, sparkDirty = true;
 let sessionMaxBpm = 0;
 
+// --- Log de sesión ---
+// Eventos: conexión WebSocket, señal del puente (llega/se pierde), cambios
+// de zona, picos nuevos y HRR60. Las muestras individuales también se
+// registran pero solo se muestran si se activa «Mostrar muestras» (si no,
+// el panel se inunda a 1 muestra/s). Todo se puede descargar en CSV/JSON.
+const logEvents = []; // {ts, kind, text}
+let logSignalLive = false;
+let logLastZone = null;
+let logLastPeakAt = 0;
+let logLastHrrAtTs = null;
+
+function logEvent(kind, text, ts = Date.now()) {
+  logEvents.push({ ts, kind, text });
+  if (logEvents.length > 5000) logEvents.splice(0, logEvents.length - 5000);
+  const list = $('logList');
+  const empty = $('logEmpty');
+  if (empty) empty.remove();
+  const row = document.createElement('div');
+  row.className = 'log-row' + (kind === 'sample' ? ' sample' : '');
+  const time = new Date(ts).toLocaleTimeString('es-MX', { hour12: false });
+  row.innerHTML = `<span class="log-time">${time}</span>` +
+    `<span class="log-kind ${kind}">${kind}</span><span></span>`;
+  row.lastChild.textContent = text;
+  const stick = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+  list.appendChild(row);
+  while (list.children.length > 600) list.firstChild.remove();
+  if (stick) list.scrollTop = list.scrollHeight;
+}
+
+function downloadFile(name, content, mime) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+function logFileStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-` +
+         `${p(d.getHours())}${p(d.getMinutes())}`;
+}
+$('logBtn').addEventListener('click', () => {
+  const open = $('logDrawer').classList.toggle('open');
+  $('logBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('logList').scrollTop = $('logList').scrollHeight;
+});
+$('logClose').addEventListener('click', () => {
+  $('logDrawer').classList.remove('open');
+  $('logBtn').setAttribute('aria-expanded', 'false');
+});
+$('logShowSamples').addEventListener('change', (ev) => {
+  $('logList').classList.toggle('show-samples', ev.target.checked);
+  $('logList').scrollTop = $('logList').scrollHeight;
+});
+$('logClear').addEventListener('click', () => {
+  logEvents.length = 0;
+  $('logList').innerHTML =
+    '<div class="log-empty" id="logEmpty">Log limpio. Los próximos eventos aparecerán aquí.</div>';
+});
+$('logCsv').addEventListener('click', () => {
+  const rows = ['ts_iso,ts_epoch_ms,bpm,zone,source'];
+  for (const s of samples) {
+    rows.push(`${new Date(s.ts).toISOString()},${s.ts},${s.bpm},` +
+              `Z${zoneIndex(s.bpm) + 1},${s.source || ''}`);
+  }
+  downloadFile(`wristwave-session-${logFileStamp()}.csv`,
+               rows.join('\n') + '\n', 'text/csv');
+});
+$('logJson').addEventListener('click', () => {
+  downloadFile(`wristwave-session-${logFileStamp()}.json`, JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    profile,
+    samples,
+    events: logEvents.filter((e) => e.kind !== 'sample'),
+  }, null, 2), 'application/json');
+});
+
 function addSample(s, { fromHistory = false } = {}) {
+  const prevMax = sessionMaxBpm;
   samples.push(s);
   if (s.bpm > sessionMaxBpm) sessionMaxBpm = s.bpm;
   engine.add(s.bpm, s.ts);
@@ -609,6 +750,24 @@ function addSample(s, { fromHistory = false } = {}) {
     lastSampleAt = Date.now();
     simulated = s.source === 'simulator';
     $('simBadge').hidden = !simulated;
+    if (!logSignalLive) {
+      logSignalLive = true;
+      logEvent('signal', samples.length > 1
+        ? `Señal recuperada (${s.source || 'puente'})`
+        : `Puente conectado (${s.source || 'puente'}), primera muestra ${s.bpm} bpm`);
+    }
+    const zi = zoneIndex(s.bpm);
+    if (logLastZone != null && zi !== logLastZone) {
+      logEvent('zone', `${ZONES[logLastZone][0]} → ${ZONES[zi][0]} (${s.bpm} bpm)`);
+    }
+    logLastZone = zi;
+    // Pico nuevo: con freno para no registrar cada bpm de una subida larga.
+    if (prevMax > 0 && s.bpm > prevMax &&
+        (s.bpm >= prevMax + 3 || Date.now() - logLastPeakAt > 30000)) {
+      logLastPeakAt = Date.now();
+      logEvent('peak', `Nuevo pico de la sesión: ${s.bpm} bpm`);
+    }
+    logEvent('sample', `${s.bpm} bpm · ${ZONES[zi][0]}`, s.ts);
     renderStats();
   }
 }
@@ -627,6 +786,11 @@ function renderStats() {
   setCard('statKcalMin', m.kcalPerMin);
   setCard('statDrift', m.driftPct);
   setCard('statRestSession', m.restSessionBpm);
+  if (m.hrr60 && m.hrr60.atTs !== logLastHrrAtTs) {
+    logLastHrrAtTs = m.hrr60.atTs;
+    logEvent('hrr', `Recuperación 60 s: ${m.hrr60.value} bpm ` +
+      `(pico ${m.hrr60.peakBpm} bpm)`, m.hrr60.atTs);
+  }
   const hrrEl = $('statHrr');
   hrrEl.textContent = m.hrr60 == null ? '—'
     : `${m.hrr60.value} bpm · ${new Date(m.hrr60.atTs).toLocaleTimeString('es-MX',
@@ -924,7 +1088,11 @@ function setBadge(text, cls) {
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}`);
-  ws.onopen = () => { retryMs = 1000; setBadge('conectado · esperando señal', ''); };
+  ws.onopen = () => {
+    retryMs = 1000;
+    setBadge('conectado · esperando señal', '');
+    logEvent('ws', 'Conectado al servidor');
+  };
   ws.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'history') {
@@ -932,9 +1100,12 @@ function connect() {
       shownBpm = null; viewEnd = null; gaugeShown = null;
       msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
       const last = samples[samples.length - 1];
+      logEvent('info', `Historial recibido: ${samples.length} muestras`);
       if (last) {
         simulated = last.source === 'simulator';
         lastSampleAt = Date.now();
+        logSignalLive = true;
+        logLastZone = zoneIndex(last.bpm);
         $('simBadge').hidden = !simulated;
         renderStats();
       }
@@ -945,6 +1116,8 @@ function connect() {
   };
   ws.onclose = () => {
     setBadge('desconectado · reintentando…', 'stale');
+    logEvent('ws', 'Desconectado del servidor; reintentando…');
+    logSignalLive = false;
     setTimeout(connect, retryMs);
     retryMs = Math.min(15000, retryMs * 2);
   };
@@ -957,7 +1130,13 @@ setInterval(() => {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const age = Date.now() - lastSampleAt;
   if (lastSampleAt && age < 6000) setBadge(simulated ? 'en vivo (simulador)' : '● EN VIVO', 'live');
-  else if (lastSampleAt) setBadge('sin señal hace ' + Math.round(age / 1000) + ' s', 'stale');
+  else if (lastSampleAt) {
+    setBadge('sin señal hace ' + Math.round(age / 1000) + ' s', 'stale');
+    if (logSignalLive) {
+      logSignalLive = false;
+      logEvent('signal', 'Sin señal del puente (más de 6 s sin muestras)');
+    }
+  }
   else setBadge('conectado · esperando señal', '');
 }, 1000);
 
