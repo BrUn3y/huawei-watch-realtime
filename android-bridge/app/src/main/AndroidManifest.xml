@@ -12,10 +12,12 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <!-- En Android <= 11 escanear BLE exige ubicación; en 12+ ya no. -->
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+    <!-- Ubicación: en Android <= 11 escanear BLE la exige; en 12+ solo se
+         usa si Bruney activa «Compartir ubicación» (GPS + altitud para el
+         dashboard/live). Apagado por defecto; se pide en runtime al
+         encender el interruptor. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Bluetooth en Android 12+. neverForLocation: el escaneo no se usa
          para ubicar al usuario, solo para encontrar el reloj. -->
@@ -24,9 +26,12 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Servicio en primer plano (pantalla apagada, celular en la bolsa). -->
+    <!-- Servicio en primer plano (pantalla apagada, celular en la bolsa).
+         El tipo location solo se usa mientras «Compartir ubicación» está
+         activo y con permiso concedido. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Notificación persistente del servicio en Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -79,7 +84,7 @@
         <service
             android:name=".BridgeService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
     </application>
 
 </manifest>

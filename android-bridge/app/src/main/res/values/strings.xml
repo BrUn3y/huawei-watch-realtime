@@ -13,6 +13,15 @@
     <string name="qr_invalid">Ese QR no trae una URL de servidor válida; no se guardó nada</string>
     <string name="qr_no_camera_permission">Sin permiso de cámara no se puede escanear el QR; escribe la URL a mano o concede el permiso en Ajustes</string>
     <string name="btn_battery">Permitir ejecución en segundo plano</string>
+    <string name="share_location_title">Compartir ubicación y temperatura</string>
+    <string name="share_location_note">Apagado por defecto. Si lo activas, la app envía tu GPS (con altitud y velocidad) y la temperatura ambiente del celular al servidor, y el dashboard y la vista /live muestran un mapa con tu posición. Al desactivarlo, el mapa se oculta al instante.</string>
+    <string name="share_location_short">Ubicación</string>
+    <string name="location_no_permission">Sin permiso de ubicación no se puede compartir tu posición; el interruptor quedó apagado</string>
+    <string name="location_status_off">Ubicación apagada: no se envía nada</string>
+    <string name="location_status_waiting">Ubicación activada: buscando señal GPS…</string>
+    <string name="location_status_format">📍 %1$s · alt %2$s · %3$s</string>
+    <string name="temp_no_sensor">Este celular no tiene sensor de temperatura ambiente; no se enviará temperatura</string>
+    <string name="temp_waiting">Temperatura: esperando lectura del sensor…</string>
     <string name="status_stopped">Detenido</string>
     <string name="sent_format">Muestras enviadas: %1$d</string>
     <string name="hint_instructions">Activa en el reloj «Transmisiones de datos de frecuencia cardíaca», pulsa Iniciar y bloquea el celular: el puente sigue leyendo el reloj y subiendo tu FC con la pantalla apagada.</string>

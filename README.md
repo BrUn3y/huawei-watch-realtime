@@ -72,7 +72,25 @@ No watch? In another terminal:
 ```bash
 cd server
 npm run simulate                 # or: npm run simulate -- --speed 10
+npm run simulate -- --location   # also emit sample GPS + temperature,
+                                 # to preview the map without a phone
 ```
+
+### Location, altitude and temperature (optional)
+
+The Android app has a **Share location and temperature** switch, **off by
+default**. While it is on (and location permission is granted), the phone
+sends its GPS position with altitude and speed, plus ambient temperature
+from the phone sensor when it has one — most phones do not, and then no
+temperature is sent rather than inventing one. The dashboard and `/live`
+then show a map (Leaflet + OpenStreetMap, loaded from CDN; without
+internet they degrade to text-only coordinates/altitude/temperature) with
+a glowing dot at the current position. Turning the switch off sends
+`state:"off"` and the map disappears immediately; if location data stops
+arriving for 30 s, the panels hide themselves too. Coordinates are never
+exposed on `/health` (only timestamps), but remember there is still no
+authentication: anyone with the server URL can watch the dashboard, so
+only share location on a server you control.
 
 ### Protocol
 
@@ -83,6 +101,10 @@ JSON over WebSocket, same port as HTTP:
 | Bridge/simulator → server | `{type:"hr", bpm, ts, source, rr?}` |
 | Server → dashboards | the same message, relayed |
 | Server → new client | `{type:"history", samples:[...]}` (session buffer) |
+| Android app → server | `{type:"location", lat, lon, alt?, speed?, accuracy?, ts, source}` (only while location sharing is on) |
+| Android app → server | `{type:"location", state:"off", ts}` (sharing turned off) |
+| Android app → server | `{type:"env", tempC, ts, source}` (phone ambient temperature) |
+| Server → dashboards | `location`/`env` relayed after validation; a new client also gets the last known location/env after the history |
 
 The buffer lives in memory (last ~2 h at 1 sample/s); there is no database
 in the MVP. To use it while training away from home, deploy `server/` on any

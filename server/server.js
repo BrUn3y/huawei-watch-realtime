@@ -8,6 +8,16 @@
  *   Puente/simulador -> servidor : {type:"hr", bpm, ts, source, rr?}
  *   Servidor -> dashboard        : {type:"hr", bpm, ts, source, rr?}   (relay)
  *   Servidor -> cliente nuevo    : {type:"history", samples:[...]}     (buffer de sesión)
+ *   Puente -> servidor           : {type:"location", lat, lon, alt?, speed?,
+ *                                   accuracy?, ts, source}  (solo si el usuario
+ *                                   activó compartir ubicación en la app)
+ *   Puente -> servidor           : {type:"location", state:"off", ts}
+ *                                   (compartir ubicación desactivado)
+ *   Puente -> servidor           : {type:"env", tempC, ts, source}
+ *                                   (temperatura ambiente del celular)
+ *   Servidor -> dashboards       : location/env relayados tal cual (validados);
+ *                                   al cliente nuevo se le manda la última
+ *                                   ubicación/entorno conocidos tras el historial
  *
  * Sin base de datos: el buffer vive en memoria (últimas MAX_SAMPLES muestras).
  * Despliegue: cualquier host Node; escucha en process.env.PORT || 8080.
@@ -37,6 +47,9 @@ const MIME = {
 /** Buffer de la sesión en curso (se reinicia si el servidor se reinicia). */
 const samples = [];
 let lastSample = null;
+/** Última ubicación/entorno conocidos (para dashboards que llegan tarde). */
+let lastLocation = null;
+let lastEnv = null;
 
 /**
  * IP LAN principal de esta máquina (para que el celular alcance el servidor
@@ -88,6 +101,9 @@ const server = http.createServer((req, res) => {
       clients: wss.clients.size,
       samples: samples.length,
       lastSample,
+      // Solo marcas de tiempo: las coordenadas no se exponen en /health.
+      lastLocationTs: lastLocation ? lastLocation.ts : null,
+      lastEnvTs: lastEnv ? lastEnv.ts : null,
       uptimeSec: Math.round(process.uptime()),
       lanIp: detectLanIp(),
       wsUrl: wsUrlFor(req),
@@ -152,11 +168,59 @@ wss.on('connection', (ws) => {
 
   // Histórico reciente para dashboards que se conectan tarde.
   ws.send(JSON.stringify({ type: 'history', samples }));
+  // Última ubicación/entorno conocidos: el cliente decide si están frescos.
+  if (lastLocation) ws.send(JSON.stringify(lastLocation));
+  if (lastEnv) ws.send(JSON.stringify(lastEnv));
 
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
-    if (!msg || msg.type !== 'hr') return;
+    if (!msg) return;
+
+    if (msg.type === 'location') {
+      if (msg.state === 'off') {
+        // El usuario desactivó compartir ubicación: olvidar y avisar ya,
+        // para que dashboard/live oculten el mapa al instante.
+        lastLocation = null;
+        lastEnv = null;
+        broadcast({ type: 'location', state: 'off', ts: Date.now() }, ws);
+        return;
+      }
+      const lat = Number(msg.lat), lon = Number(msg.lon);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) return;
+      if (!Number.isFinite(lon) || lon < -180 || lon > 180) return;
+      const loc = {
+        type: 'location',
+        lat, lon,
+        ts: Number.isFinite(msg.ts) ? msg.ts : Date.now(),
+        source: typeof msg.source === 'string' ? msg.source.slice(0, 32) : 'unknown',
+      };
+      // Altitud (m s. n. m.), velocidad (m/s) y precisión (m): opcionales.
+      if (Number.isFinite(msg.alt) && msg.alt > -500 && msg.alt < 9000) loc.alt = msg.alt;
+      if (Number.isFinite(msg.speed) && msg.speed >= 0 && msg.speed < 60) loc.speed = msg.speed;
+      if (Number.isFinite(msg.accuracy) && msg.accuracy >= 0 && msg.accuracy < 10000) {
+        loc.accuracy = msg.accuracy;
+      }
+      lastLocation = loc;
+      broadcast(loc, ws);
+      return;
+    }
+
+    if (msg.type === 'env') {
+      const tempC = Number(msg.tempC);
+      if (!Number.isFinite(tempC) || tempC < -40 || tempC > 60) return;
+      const env = {
+        type: 'env',
+        tempC,
+        ts: Number.isFinite(msg.ts) ? msg.ts : Date.now(),
+        source: typeof msg.source === 'string' ? msg.source.slice(0, 32) : 'unknown',
+      };
+      lastEnv = env;
+      broadcast(env, ws);
+      return;
+    }
+
+    if (msg.type !== 'hr') return;
 
     const bpm = Number(msg.bpm);
     if (!Number.isFinite(bpm) || bpm < 20 || bpm > 250) return;

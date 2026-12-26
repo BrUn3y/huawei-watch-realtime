@@ -30,6 +30,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -68,6 +69,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spSex: Spinner
     private lateinit var etRestHr: EditText
     private lateinit var etMaxHr: EditText
+    private lateinit var swShareLocation: Switch
+    private lateinit var tvLocationStatus: TextView
+    private var syncingLocationSwitch = false
 
     // Solo existen en layout-land (modo horizontal estilo dashboard); en
     // vertical son null y todo su uso va protegido.
@@ -124,6 +128,8 @@ class MainActivity : AppCompatActivity() {
         gaugeView = findViewById(R.id.gaugeView)
         tvTrend = findViewById(R.id.tvTrend)
         tvElapsed = findViewById(R.id.tvElapsed)
+        swShareLocation = findViewById(R.id.swShareLocation)
+        tvLocationStatus = findViewById(R.id.tvLocationStatus)
 
         // Reenganche tras girar: si el puente ya corría, no tratarlo como
         // sesión nueva (eso vaciaría el historial compartido).
@@ -136,6 +142,7 @@ class MainActivity : AppCompatActivity() {
         buildMetricCards()
         buildZoneBars()
         setupSettings()
+        setupLocationSwitch()
         applyZoneColor(currentColor)
 
         btnToggle.setOnClickListener {
@@ -409,6 +416,7 @@ class MainActivity : AppCompatActivity() {
         val values = metricValues(m)
         metricValueViews.forEachIndexed { i, view -> view.text = values[i] }
         updateZoneBars(m)
+        refreshLocationStatus()
     }
 
     /** Acumula el BPM publicado para la gráfica; limpia al iniciar sesión. */
@@ -600,6 +608,76 @@ class MainActivity : AppCompatActivity() {
         BridgeState.profileVersion++
     }
 
+    // --------------------------------------- Compartir ubicación/temperatura
+
+    /**
+     * Interruptor de ubicación (apagado por defecto). Al encenderlo se pide
+     * el permiso de ubicación si falta; si Bruney lo niega, el interruptor
+     * vuelve a apagado y no se comparte nada. El estado se guarda y, si el
+     * puente está corriendo, se aplica al momento (el mapa aparece o se
+     * oculta sin reiniciar la sesión).
+     */
+    private fun setupLocationSwitch() {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(BridgeService.KEY_SHARE_LOCATION, false)
+        BridgeState.shareLocation = enabled
+        syncingLocationSwitch = true
+        swShareLocation.isChecked = enabled
+        syncingLocationSwitch = false
+        swShareLocation.setOnCheckedChangeListener { _, isChecked ->
+            if (syncingLocationSwitch) return@setOnCheckedChangeListener
+            if (isChecked && !hasLocationPermission()) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ),
+                    REQ_LOCATION
+                )
+                return@setOnCheckedChangeListener
+            }
+            applyShareLocation(isChecked)
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private fun applyShareLocation(enabled: Boolean) {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(BridgeService.KEY_SHARE_LOCATION, enabled).apply()
+        BridgeState.shareLocation = enabled
+        if (BridgeState.running) {
+            val intent = Intent(this, BridgeService::class.java)
+                .setAction(BridgeService.ACTION_SET_LOCATION)
+                .putExtra(BridgeService.EXTRA_SHARE_LOCATION, enabled)
+            ContextCompat.startForegroundService(this, intent)
+        }
+        refresh()
+    }
+
+    private fun refreshLocationStatus() {
+        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(BridgeService.KEY_SHARE_LOCATION, false)
+        if (swShareLocation.isChecked != enabled) {
+            syncingLocationSwitch = true
+            swShareLocation.isChecked = enabled
+            syncingLocationSwitch = false
+        }
+        tvLocationStatus.text = when {
+            !enabled -> getString(R.string.location_status_off)
+            BridgeState.locationStatus != null -> BridgeState.locationStatus
+            BridgeState.running -> getString(R.string.location_status_waiting)
+            else -> "Ubicación activada: se compartirá al iniciar el puente"
+        }
+    }
+
     // ---------------------------------------------------------- Escaneo QR
 
     private fun scanQrIfPermitted() {
@@ -692,6 +770,20 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_LOCATION) {
+            if (hasLocationPermission()) {
+                applyShareLocation(true)
+            } else {
+                syncingLocationSwitch = true
+                swShareLocation.isChecked = false
+                syncingLocationSwitch = false
+                Toast.makeText(
+                    this, R.string.location_no_permission, Toast.LENGTH_LONG
+                ).show()
+                refresh()
+            }
+            return
+        }
         if (requestCode == REQ_CAMERA) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
@@ -779,6 +871,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_URL = "server_url"
         private const val REQ_PERMISSIONS = 1001
         private const val REQ_CAMERA = 1002
+        private const val REQ_LOCATION = 1003
 
         // Mismos nombres/colores de zona que el dashboard.
         private val ZONE_NAMES = listOf(
