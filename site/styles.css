@@ -311,7 +311,9 @@ code, pre {
 .shot-img {
   display: block;
   width: 100%;
+  max-width: 100%;
   height: auto;
+  object-fit: contain;
   background: #000;
 }
 
@@ -1034,5 +1036,159 @@ pre {
   }
   .hero-section {
     padding-top: 28px;
+  }
+}
+
+/* Small phones: one-row header (brand + GitHub CTA; the validated badge
+   would force a second row, and the same info lives in the hero/Phase 0). */
+@media (max-width: 560px) {
+  .header-inner {
+    flex-wrap: nowrap;
+    gap: 10px;
+    min-height: 52px;
+    padding: 6px 0;
+  }
+  .brand {
+    gap: 7px;
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+  .site-header .badge {
+    display: none;
+  }
+  .header-cta {
+    padding: 5px 11px;
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+}
+
+/* Phones ≤480px: nothing overlaps in the screenshot figure or the
+   simulated preview; the chart stays the protagonist. */
+@media (max-width: 480px) {
+  .container {
+    width: calc(100% - 24px);
+  }
+
+  /* Compact panel bars: badge + controls/link only, no long label row. */
+  .preview-bar {
+    padding: 9px 12px;
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .preview-bar .preview-label,
+  .preview-bar .spacer {
+    display: none;
+  }
+  .preview-bar .badge {
+    font-size: 0.64rem;
+    padding: 3px 9px;
+  }
+  .zone-btn {
+    padding: 4px 8px;
+  }
+  .toggle-btn {
+    padding: 4px 10px;
+  }
+
+  /* Real dashboard screenshot: complete, natural aspect, never cropped. */
+  .shot-panel {
+    margin-bottom: 14px;
+  }
+  .shot-img {
+    width: 100%;
+    height: auto;
+  }
+  .shot-caption {
+    padding: 10px 12px 12px;
+    font-size: 0.8rem;
+  }
+
+  /* Simulated preview: taller chart, reserved caption strip below it so
+     the caption never sits on the canvas X-axis labels. */
+  .chart-wrap {
+    height: 340px;
+    margin-bottom: 48px;
+  }
+  .chart-caption {
+    top: 100%;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    padding: 6px 12px;
+    background: var(--panel-soft);
+    border-top: 1px solid var(--panel-edge);
+    font-size: 0.6rem;
+    letter-spacing: 0.1em;
+    line-height: 1.5;
+  }
+
+  /* BPM overlay leaves the top-right corner free for the gauge. */
+  .bpm-overlay {
+    top: 10px;
+    left: 12px;
+    max-width: calc(100% - 88px);
+  }
+  .bpm-row {
+    gap: 8px;
+  }
+  .heart {
+    font-size: 1.4rem;
+  }
+  .bpm {
+    font-size: 3.1rem;
+  }
+  .bpm-unit {
+    font-size: 0.68rem;
+    letter-spacing: 0.2em;
+  }
+
+  /* Zone pill on its own row; trend + session together underneath,
+     so none of the three can run into each other or under the gauge. */
+  .bpm-meta {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: start;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 6px;
+    margin-top: 6px;
+  }
+  .zone-pill {
+    grid-column: 1 / -1;
+    justify-self: start;
+    font-size: 0.8rem;
+    padding: 3px 12px;
+    white-space: nowrap;
+  }
+  .trend,
+  .elapsed {
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+  .trend {
+    min-height: 1.2em;
+  }
+
+  /* Smaller gauge tucked into the corner. */
+  .gauge-wrap {
+    top: 10px;
+    right: 10px;
+    width: 60px;
+    height: 60px;
+  }
+  .gauge-pct {
+    font-size: 0.85rem;
+  }
+  .gauge-label {
+    font-size: 0.45rem;
+    letter-spacing: 0.08em;
+  }
+
+  .spark-strip {
+    padding: 6px 12px 8px;
   }
 }
