@@ -14,6 +14,12 @@
     <string name="notif_title">Puente FC — GT 6 Pro</string>
 
     <string name="metrics_title">Métricas de la sesión</string>
+    <string name="zones_title">Tiempo en zona</string>
+    <string name="bpm_unit">BPM</string>
+    <string name="zone_none">sin señal</string>
+    <string name="chart_caption">Historial en vivo · últimos 10 min</string>
+    <string name="chart_empty">Sin datos todavía</string>
+    <string name="pct_max_format">%1$s%% FC máx</string>
     <string name="settings_title">Ajustes personales</string>
     <string name="hint_age">Edad (años)</string>
     <string name="hint_weight">Peso (kg)</string>

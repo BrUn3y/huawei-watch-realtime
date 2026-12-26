@@ -1,10 +1,15 @@
 package com.brun3y.hrbridge
 
 import android.Manifest
+import android.animation.ArgbEvaluator
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,11 +17,15 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
@@ -30,21 +39,26 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * UI: URL del servidor, Iniciar/Detener, BPM y zona en grande, estado,
- * métricas de la sesión calculadas del stream de BPM (ver Metrics.kt) y
- * ajustes personales que alimentan esas métricas. El trabajo vive en
+ * UI estilo dashboard neón: BPM gigante que late con color de zona, gráfica
+ * en vivo, tarjetas de métricas oscuras, barras de tiempo en zona, URL del
+ * servidor, Iniciar/Detener y ajustes personales. El trabajo vive en
  * BridgeService; esta actividad pide permisos, arranca/detiene el servicio,
  * guarda el perfil y refleja BridgeState (~1 vez/s, al ritmo de las
- * muestras).
+ * muestras). El historial de la gráfica se acumula aquí desde el BPM
+ * publicado, sin tocar el servicio ni el motor de métricas.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var etUrl: EditText
     private lateinit var btnToggle: Button
+    private lateinit var bpmRow: LinearLayout
+    private lateinit var ivHeart: ImageView
     private lateinit var tvBpm: TextView
     private lateinit var tvZone: TextView
+    private lateinit var tvPctMax: TextView
     private lateinit var tvStatus: TextView
     private lateinit var tvSent: TextView
+    private lateinit var hrChart: HrChartView
     private lateinit var etAge: EditText
     private lateinit var etWeight: EditText
     private lateinit var spSex: Spinner
@@ -52,7 +66,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etMaxHr: EditText
 
     private val metricValueViews = mutableListOf<TextView>()
+    private val zoneBarFills = mutableListOf<View>()
+    private val zoneTimeViews = mutableListOf<TextView>()
     private var loadingSettings = false
+
+    // Historial para la gráfica (epoch ms, bpm), últimos ~12 min.
+    private val history = mutableListOf<Pair<Long, Int>>()
+    private var lastHistoryTs = 0L
+    private var prevRunning = false
+    private var prevCount = 0
+
+    // Color de zona vigente y su transición suave; latido del BPM.
+    private var currentColor: Int = Color.parseColor(ZONE_COLORS[2])
+    private var colorAnimator: ValueAnimator? = null
+    private var beatAnimator: ObjectAnimator? = null
+    private var beatingBpm: Int? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,10 +88,14 @@ class MainActivity : AppCompatActivity() {
 
         etUrl = findViewById(R.id.etUrl)
         btnToggle = findViewById(R.id.btnToggle)
+        bpmRow = findViewById(R.id.bpmRow)
+        ivHeart = findViewById(R.id.ivHeart)
         tvBpm = findViewById(R.id.tvBpm)
         tvZone = findViewById(R.id.tvZone)
+        tvPctMax = findViewById(R.id.tvPctMax)
         tvStatus = findViewById(R.id.tvStatus)
         tvSent = findViewById(R.id.tvSent)
+        hrChart = findViewById(R.id.hrChart)
         etAge = findViewById(R.id.etAge)
         etWeight = findViewById(R.id.etWeight)
         spSex = findViewById(R.id.spSex)
@@ -73,8 +105,10 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         etUrl.setText(prefs.getString(KEY_URL, ""))
 
-        buildMetricRows()
+        buildMetricCards()
+        buildZoneBars()
         setupSettings()
+        applyZoneColor(currentColor)
 
         btnToggle.setOnClickListener {
             if (BridgeState.running) {
@@ -100,13 +134,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         BridgeState.listener = null
+        stopBeat()
+        colorAnimator?.cancel()
         super.onPause()
     }
 
     // ------------------------------------------------------------- Métricas
 
-    /** Filas etiqueta/valor; el orden debe coincidir con [metricValues]. */
-    private fun buildMetricRows() {
+    /**
+     * Tarjetas de métricas en 2 columnas, estilo dashboard (etiqueta pequeña
+     * en mayúsculas, valor grande). El orden debe coincidir con
+     * [metricValues]. El tiempo en zona va aparte, en barras.
+     */
+    private fun buildMetricCards() {
         val container = findViewById<LinearLayout>(R.id.metricsContainer)
         val labels = listOf(
             "Duración", "% FC máxima", "% reserva cardíaca",
@@ -114,32 +154,101 @@ class MainActivity : AppCompatActivity() {
             "TRIMP Edwards", "TRIMP Banister",
             "Calorías estimadas (kcal)", "kcal/min actual",
             "Deriva cardíaca", "Recuperación 60 s (HRR60)",
-            "FC reposo de sesión (bpm)",
-            "Tiempo Z1 suave", "Tiempo Z2 base", "Tiempo Z3 aeróbico",
-            "Tiempo Z4 umbral", "Tiempo Z5 máximo"
+            "FC reposo de sesión (bpm)"
         )
-        for (label in labels) {
+        val gap = dp(10)
+        labels.chunked(2).forEach { pair ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 6, 0, 6)
-            }
-            row.addView(TextView(this).apply {
-                text = label
-                textSize = 15f
                 layoutParams = LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                )
-            })
-            val value = TextView(this).apply {
-                text = "—"
-                textSize = 15f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
             }
-            row.addView(value)
+            pair.forEachIndexed { index, label ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.bg_card)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { if (index == 0 && pair.size == 2) marginEnd = gap }
+                }
+                card.addView(TextView(this).apply {
+                    text = label
+                    setTextAppearance(R.style.MetricLabel)
+                })
+                val value = TextView(this).apply {
+                    text = "—"
+                    setTextAppearance(R.style.MetricValue)
+                }
+                card.addView(value)
+                row.addView(card)
+                metricValueViews.add(value)
+            }
+            if (pair.size == 1) {
+                // Hueco para que la última tarjeta no se estire a todo el ancho.
+                row.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { marginStart = gap }
+                })
+            }
             container.addView(row)
-            metricValueViews.add(value)
         }
     }
+
+    /** Barras de tiempo en zona Z1–Z5 con el color de cada zona. */
+    private fun buildZoneBars() {
+        val container = findViewById<LinearLayout>(R.id.zonesContainer)
+        ZONE_NAMES.forEachIndexed { i, name ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { if (i > 0) topMargin = dp(10) }
+            }
+            row.addView(TextView(this).apply {
+                text = name
+                textSize = 12f
+                setTextColor(Color.parseColor(ZONE_COLORS[i]))
+                layoutParams = LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            // Pista oscura con relleno de color; el ancho lo manda el peso.
+            val track = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.panel_edge))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(8), 1f)
+            }
+            val fill = View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(Color.parseColor(ZONE_COLORS[i]))
+                }
+                layoutParams = FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            track.addView(fill)
+            row.addView(track)
+            val time = TextView(this).apply {
+                text = "00:00"
+                textSize = 12f
+                gravity = Gravity.END
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+                layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+            row.addView(time)
+            container.addView(row)
+            zoneBarFills.add(fill)
+            zoneTimeViews.add(time)
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     private fun metricValues(m: MetricsSnapshot?): List<String> {
         if (m == null || m.count == 0) return List(metricValueViews.size) { "—" }
@@ -166,12 +275,7 @@ class MainActivity : AppCompatActivity() {
             num(m.kcalPerMin, 1),
             drift,
             hrr,
-            int(m.restSessionBpm),
-            fmtClock(m.zoneSeconds[0]),
-            fmtClock(m.zoneSeconds[1]),
-            fmtClock(m.zoneSeconds[2]),
-            fmtClock(m.zoneSeconds[3]),
-            fmtClock(m.zoneSeconds[4])
+            int(m.restSessionBpm)
         )
     }
 
@@ -186,29 +290,134 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         btnToggle.setText(if (BridgeState.running) R.string.btn_stop else R.string.btn_start)
-        tvBpm.text = BridgeState.bpm?.toString() ?: "--"
+        val bpm = BridgeState.bpm
+        tvBpm.text = bpm?.toString() ?: "--"
         tvStatus.text = BridgeState.status
         tvSent.text = getString(R.string.sent_format, BridgeState.sentCount)
 
         val m = BridgeState.metrics
         val zi = m?.zoneIndex
-        if (zi != null && BridgeState.bpm != null) {
+        if (zi != null && bpm != null) {
             tvZone.text = ZONE_NAMES[zi]
-            tvZone.setTextColor(Color.parseColor(ZONE_COLORS[zi]))
-            tvBpm.setTextColor(Color.parseColor(ZONE_COLORS[zi]))
+            transitionZoneColor(Color.parseColor(ZONE_COLORS[zi]))
         } else {
-            tvZone.text = ""
+            tvZone.text = getString(R.string.zone_none)
         }
+        tvPctMax.text = m?.pctMax?.let {
+            getString(R.string.pct_max_format, it.roundToInt().toString())
+        } ?: ""
+
+        updateHistory(bpm, m)
+        hrChart.setData(history, currentColor)
+        updateBeat(bpm)
+
         val values = metricValues(m)
         metricValueViews.forEachIndexed { i, view -> view.text = values[i] }
+        updateZoneBars(m)
+    }
+
+    /** Acumula el BPM publicado para la gráfica; limpia al iniciar sesión. */
+    private fun updateHistory(bpm: Int?, m: MetricsSnapshot?) {
+        val count = m?.count ?: 0
+        if ((BridgeState.running && !prevRunning) || count < prevCount) {
+            history.clear()
+            lastHistoryTs = 0L
+        }
+        prevRunning = BridgeState.running
+        prevCount = count
+        if (bpm == null || !BridgeState.running) return
+        val now = System.currentTimeMillis()
+        if (now - lastHistoryTs < 800L) return
+        lastHistoryTs = now
+        history.add(now to bpm)
+        val cutoff = now - HrChartView.WINDOW_MS - 60_000L
+        while (history.isNotEmpty() && history.first().first < cutoff) {
+            history.removeAt(0)
+        }
+    }
+
+    private fun updateZoneBars(m: MetricsSnapshot?) {
+        val seconds = m?.zoneSeconds ?: List(5) { 0.0 }
+        val total = seconds.sum()
+        seconds.forEachIndexed { i, sec ->
+            zoneTimeViews[i].text = fmtClock(sec)
+            val fill = zoneBarFills[i]
+            fill.post {
+                val trackWidth = (fill.parent as? View)?.width ?: 0
+                val fraction = if (total > 0) (sec / total).toFloat() else 0f
+                val params = fill.layoutParams
+                params.width = (trackWidth * fraction).toInt()
+                fill.layoutParams = params
+            }
+        }
+    }
+
+    // ------------------------------------------- Color de zona y latido
+
+    /** Tiñe BPM, corazón, píldora de zona y botón con el color de zona. */
+    private fun applyZoneColor(color: Int) {
+        currentColor = color
+        tvBpm.setTextColor(color)
+        tvBpm.setShadowLayer(dp(18).toFloat(), 0f, 0f, color)
+        ivHeart.imageTintList = ColorStateList.valueOf(color)
+        tvZone.backgroundTintList = ColorStateList.valueOf(color)
+        btnToggle.backgroundTintList = ColorStateList.valueOf(color)
+        hrChart.setData(history, color)
+    }
+
+    private fun transitionZoneColor(target: Int) {
+        if (target == currentColor) return
+        colorAnimator?.cancel()
+        colorAnimator = ValueAnimator.ofObject(ArgbEvaluator(), currentColor, target).apply {
+            duration = 600L
+            addUpdateListener { applyZoneColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    /** Pulso de escala sincronizado al BPM; sin señal, sin latido. */
+    private fun updateBeat(bpm: Int?) {
+        if (bpm == null || bpm <= 0) {
+            stopBeat()
+            return
+        }
+        val current = beatingBpm
+        if (current != null && kotlin.math.abs(current - bpm) < 3 &&
+            beatAnimator?.isRunning == true
+        ) {
+            return
+        }
+        stopBeat()
+        beatingBpm = bpm
+        val beatMs = (60_000L / bpm).coerceIn(300L, 1500L)
+        beatAnimator = ObjectAnimator.ofFloat(bpmRow, View.SCALE_X, 1f, 1.06f, 1f).apply {
+            duration = beatMs
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val scale = it.animatedValue as Float
+                bpmRow.scaleY = scale
+            }
+            start()
+        }
+    }
+
+    private fun stopBeat() {
+        beatAnimator?.cancel()
+        beatAnimator = null
+        beatingBpm = null
+        if (::bpmRow.isInitialized) {
+            bpmRow.scaleX = 1f
+            bpmRow.scaleY = 1f
+        }
     }
 
     // -------------------------------------------------------------- Ajustes
 
     private fun setupSettings() {
         spSex.adapter = ArrayAdapter.createFromResource(
-            this, R.array.sex_options, android.R.layout.simple_spinner_item
-        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            this, R.array.sex_options, R.layout.spinner_item
+        ).also { it.setDropDownViewResource(R.layout.spinner_dropdown) }
 
         loadingSettings = true
         val profile = ProfilePrefs.load(this)

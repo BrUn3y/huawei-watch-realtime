@@ -69,7 +69,9 @@ La URL queda guardada. Si el reloj se aleja o el servidor se cae, ambos lados
 reconectan solos con espera creciente (1 s → 30 s). El contador de la UI dice
 cuántas muestras se han enviado en la sesión.
 
-La misma pantalla muestra las **métricas de la sesión** calculadas del
+La pantalla sigue el estilo del dashboard web: fondo negro, BPM gigante
+que late con el color de la zona, gráfica neón en vivo de los últimos
+10 minutos y tarjetas oscuras. Muestra las **métricas de la sesión** calculadas del
 stream de BPM (duración, % FCmáx y % reserva, zona y tiempo por zona,
 promedio/mín/máx, TRIMP Edwards y Banister, calorías Keytel y kcal/min,
 deriva cardíaca, recuperación a 60 s y FC reposo de sesión), idénticas a
