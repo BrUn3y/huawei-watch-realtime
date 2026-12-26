@@ -299,6 +299,36 @@ code, pre {
   transition: border-color 0.35s ease, box-shadow 0.35s ease;
 }
 
+.shot-panel {
+  position: relative;
+  overflow: hidden;
+  margin: 0 0 18px;
+  border-color: color-mix(in srgb, var(--zone-color) 35%, var(--panel-edge));
+  box-shadow: 0 0 64px color-mix(in srgb, var(--zone-color) 20%, transparent);
+  transition: border-color 0.35s ease, box-shadow 0.35s ease;
+}
+
+.shot-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #000;
+}
+
+.shot-caption {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--panel-edge);
+  background: rgba(14, 19, 27, 0.72);
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.shot-link {
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .preview-bar {
   display: flex;
   align-items: center;
