@@ -6,6 +6,8 @@ Pro mientras entrenas: el reloj transmite por Bluetooth LE estándar
 sube por WebSocket a un servidor ligero, y el dashboard lo muestra en grande
 con gráfica y zonas, desde cualquier pantalla.
 
+![Dashboard de FC en vivo](docs/dashboard.png)
+
 > ✅ **Fase 0 validada (24 dic 2026):** el GT 6 Pro de Bruney sí tiene
 > *Transmisiones de datos de frecuencia cardíaca*. Al activarla se anuncia
 > como `HUAWEI WATCH HR-C1C` y expone el servicio estándar Heart Rate

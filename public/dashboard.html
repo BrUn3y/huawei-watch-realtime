@@ -159,6 +159,7 @@
   .zrow { display: flex; flex-direction: column; gap: 4px; font-size: .78rem; }
   .zhead { display: flex; justify-content: space-between; align-items: baseline; }
   .zname { font-weight: 700; }
+  .zrange { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 6px; }
   .ztime { font-variant-numeric: tabular-nums; color: var(--muted); }
   .zbar { height: 8px; background: #0e1219; border-radius: 5px; overflow: hidden; }
   .zfill { height: 100%; width: 0%; border-radius: 5px;
@@ -236,8 +237,11 @@
   <span id="connBadge" class="badge">conectando…</span>
   <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
   <span class="spacer"></span>
+  <button id="fullscreenBtn" class="settings-btn" type="button">⛶ Pantalla completa</button>
   <button id="pngBtn" class="settings-btn" type="button" hidden>⬇ Descargar PNG</button>
-  <button id="stopBtn" class="settings-btn" type="button">■ Detener</button>
+  <button id="startBtn" class="settings-btn" type="button" hidden>▶ Iniciar</button>
+  <button id="stopBtn" class="settings-btn" type="button">⏸ Detener</button>
+  <button id="endBtn" class="settings-btn" type="button">■ Terminar</button>
   <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
 
@@ -267,7 +271,7 @@
         <div class="gauge-label">% FC MÁX</div>
       </div>
     </div>
-    <div class="chart-caption">Historial en vivo · últimos 10 min</div>
+    <div class="chart-caption">Historial en vivo · sesión completa</div>
   </div>
   <div class="spark-strip">
     <span class="spark-label">SESIÓN COMPLETA</span>
@@ -552,7 +556,7 @@ function readSettings() {
   };
   localStorage.setItem('hrProfile', JSON.stringify(profile));
   engine.setProfile(profile);
-  renderStats(); chartDirty = true; sparkDirty = true;
+  renderStats(); renderZoneRanges(); chartDirty = true; sparkDirty = true;
 }
 Object.values(settingInputs).forEach((el) => el.addEventListener('change', readSettings));
 fillSettings();
@@ -601,12 +605,23 @@ function setCard(id, value) {
 $('zones').innerHTML = ZONES.map((z) => `
   <div class="zrow">
     <div class="zhead">
-      <span class="zname" style="color:${z[1]}">${z[0]}</span>
+      <span class="zname" style="color:${z[1]}">${z[0]}<span class="zrange"></span></span>
       <span class="ztime">00:00</span>
     </div>
     <div class="zbar"><div class="zfill" style="background:${z[1]};
       box-shadow:0 0 12px ${z[1]}"></div></div>
   </div>`).join('');
+
+// Rango de BPM de cada zona según la FC máxima (mismos umbrales que zoneIndexFor)
+function renderZoneRanges() {
+  const lo = (i) => Math.ceil(ZONE_THRESHOLDS[i] * maxHr() - 1e-9);
+  document.querySelectorAll('.zrange').forEach((el, i) => {
+    el.textContent = i === 0 ? `< ${lo(1)} bpm`
+      : i === ZONES.length - 1 ? `≥ ${lo(i)} bpm`
+      : `${lo(i)}–${lo(i + 1) - 1} bpm`;
+  });
+}
+renderZoneRanges();
 
 // --- Estado de la sesión ---
 let samples = [];          // {bpm, ts, source} para gráfica/sparkline/tendencia
@@ -681,6 +696,8 @@ let zoneRgb = ZONE_RGB[2].slice();
 let gaugeTarget = null, gaugeShown = null;
 let beatPhase = 0;          // 0..1 dentro del latido actual
 let glowZone = -1;          // zona con la que se fijó el fondo ambiental
+let bpmAnim = null;         // animación en curso del cambio de número
+let sweepPos = 0;           // 0..1: posición de la sonda que barre la gráfica
 let viewEnd = null;         // borde derecho suavizado de la gráfica
 const gaugeArc = $('gaugeArc');
 const GAUGE_C = 2 * Math.PI * 58;
@@ -701,10 +718,20 @@ function animate(now) {
     shownBpm = shownBpm == null ? last.bpm : shownBpm + (last.bpm - shownBpm) * lerpK;
     if (Math.abs(last.bpm - shownBpm) < 0.05) shownBpm = last.bpm;
     const bpmText = String(Math.round(shownBpm));
-    if ($('bpm').textContent !== bpmText) $('bpm').textContent = bpmText;
+    if ($('bpm').textContent !== bpmText) {
+      const rising = Number(bpmText) > Number($('bpm').textContent);
+      $('bpm').textContent = bpmText;
+      if (bpmAnim) bpmAnim.cancel();
+      // Cambio rápido: el número entra desde abajo si sube, desde arriba si baja, con un destello
+      bpmAnim = $('bpm').animate([
+        { translate: `0 ${rising ? '.07em' : '-.07em'}`, filter: 'brightness(1.5)' },
+        { translate: '0 0', filter: 'brightness(1)' },
+      ], { duration: 160, easing: 'ease-out' });
+    }
 
     // Latido visual sincronizado con el BPM actual
     beatPhase = (beatPhase + dt * last.bpm / 60) % 1;
+    sweepPos = (sweepPos + dt * last.bpm / 60 / 8) % 1; // un barrido cada 8 latidos
     const pulse = Math.exp(-beatPhase * 6); // golpe y decaimiento
     $('heart').style.transform = `scale(${1 + 0.32 * pulse})`;
     $('bpm').style.transform = `scale(${1 + 0.022 * pulse})`;
@@ -800,10 +827,10 @@ function drawChart() {
     return;
   }
   const padL = 44, padR = 58, padT = 16, padB = 26;
-  const WINDOW_MS = 10 * 60000; // ventana móvil de 10 min (o la sesión si es menor)
+  // Historial = toda la sesión: del primer sample al borde derecho suavizado
   const t1 = Math.max(viewEnd ?? samples[samples.length - 1].ts,
                       samples[0].ts + 60000);
-  const t0 = Math.max(samples[0].ts, t1 - WINDOW_MS);
+  const t0 = samples[0].ts;
   const yMax = Math.max(maxHr(), sessionMaxBpm + 5);
   const yMin = 40;
   const X = (ts) => padL + (w - padL - padR) * (ts - t0) / (t1 - t0);
@@ -817,22 +844,32 @@ function drawChart() {
     ctx.fillStyle = z[1] + '14';
     ctx.fillRect(padL, Y(Math.min(to, yMax)), w - padL - padR,
                  Y(from) - Y(Math.min(to, yMax)));
+    // Etiqueta grande de la zona (mismo tamaño en todas, estilo BPM), centrada en su banda
+    ctx.save();
+    ctx.font = `800 ${Math.max(16, Math.min(40, h * 0.07))}px system-ui`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = z[1] + '55';
+    ctx.shadowColor = z[1]; ctx.shadowBlur = 28;
+    ctx.filter = 'blur(2.5px)'; // difuminado (Safari lo ignora)
+    ctx.fillText('Zona ' + (i + 1), padL + 6,
+                 (Y(Math.min(to, yMax)) + Y(from)) / 2);
+    ctx.restore();
   });
   // Ejes
   ctx.fillStyle = '#8b96a5'; ctx.font = '11px system-ui'; ctx.textAlign = 'right';
   for (let bpm = 60; bpm <= yMax; bpm += 30) ctx.fillText(bpm, padL - 6, Y(bpm) + 4);
   ctx.textAlign = 'center';
   const totalMin = (t1 - t0) / 60000;
-  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : totalMin > 6 ? 2 : 1;
+  const stepMin = totalMin > 120 ? 30 : totalMin > 30 ? 10 : totalMin > 12 ? 5 : totalMin > 6 ? 2 : 1;
   const startMin = Math.ceil((t0 - samples[0].ts) / 60000 / stepMin) * stepMin;
   for (let m = startMin; samples[0].ts + m * 60000 <= t1; m += stepMin) {
     ctx.fillText(m + 'm', X(samples[0].ts + m * 60000), h - 7);
   }
 
-  // Muestras visibles (con una de margen a la izquierda)
-  let start = samples.length - 1;
-  while (start > 0 && samples[start].ts > t0) start--;
-  const visible = samples.slice(start);
+  // Toda la sesión, submuestreada a ~1 punto por píxel para sesiones largas
+  const stride = Math.max(1, Math.floor(samples.length / Math.max(1, w - padL - padR)));
+  const visible = stride === 1 ? samples
+    : samples.filter((_, i) => i % stride === 0 || i === samples.length - 1);
   if (visible.length < 2) return;
 
   // Degradado vertical por zonas: la curva se tiñe según su altura (FC)
@@ -878,6 +915,31 @@ function drawChart() {
   ctx.shadowBlur = 16;
   ctx.stroke();
   ctx.shadowBlur = 0;
+
+  // Sonda: barre de izquierda a derecha al ritmo del BPM, deja una estela
+  // luminosa y destella donde cruza la curva; brilla con cada latido.
+  {
+    const beat = Math.exp(-beatPhase * 6);
+    const px = padL + (w - padL - padR) * sweepPos;
+    const trail = (w - padL - padR) * 0.2;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(padL, padT, w - padL - padR, h - padT - padB); ctx.clip();
+    const tg = ctx.createLinearGradient(px - trail, 0, px, 0);
+    tg.addColorStop(0, zc.replace('rgb', 'rgba').replace(')', ',0)'));
+    tg.addColorStop(1, zc.replace('rgb', 'rgba').replace(')', `,${0.1 + 0.2 * beat})`));
+    ctx.fillStyle = tg;
+    ctx.fillRect(px - trail, padT, trail, h - padT - padB);
+    ctx.globalAlpha = 0.55 + 0.45 * beat;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.shadowColor = zc; ctx.shadowBlur = 22;
+    ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, h - padB); ctx.stroke();
+    const tAt = t0 + (t1 - t0) * sweepPos;
+    let k = 0;
+    while (k < visible.length - 1 && visible[k].ts < tAt) k++;
+    ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.shadowBlur = 30;
+    ctx.beginPath(); ctx.arc(px, Y(visible[k].bpm), 4 + 4 * beat, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
 
   // Punta actual: línea guía, punto pulsante y etiqueta con el BPM
   const last = visible[visible.length - 1];
@@ -1006,13 +1068,59 @@ setInterval(() => {
   else setBadge('conectado · esperando señal', '');
 }, 1000);
 
-// --- Detener sesión y descargar PNG de la actividad ---
+// --- Pantalla completa ---
+const fsBtn = $('fullscreenBtn');
+if (!document.fullscreenEnabled) fsBtn.hidden = true; // p. ej. iPhone no lo soporta
+fsBtn.addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+});
+document.addEventListener('fullscreenchange', () => {
+  fsBtn.textContent = document.fullscreenElement ? '⛶ Salir' : '⛶ Pantalla completa';
+  chartDirty = true; sparkDirty = true;
+});
+
+// --- Controles de sesión: Iniciar / Detener (pausa) / Terminar (+ PNG) ---
+// Detener pausa el registro y Iniciar lo reanuda; Terminar cierra la sesión
+// (permite descargar el PNG) y el siguiente Iniciar arranca una sesión nueva.
+let ended = false;
+function syncControls() {
+  $('startBtn').hidden = !stopped;
+  $('stopBtn').hidden = stopped;
+  $('endBtn').hidden = ended;
+  $('pngBtn').hidden = !ended;
+}
+function resetSession() {
+  samples = []; engine.reset(); sessionMaxBpm = 0;
+  shownBpm = null; viewEnd = null; gaugeShown = null; gaugeTarget = null;
+  lastSampleAt = 0;
+  CARD_DEFS.forEach(([id]) => setCard(id, null));
+  $('statHrr').textContent = '—';
+  $('bpm').textContent = '--'; $('zone').textContent = 'sin señal';
+  $('gaugePct').textContent = '—'; gaugeArc.style.strokeDashoffset = String(GAUGE_C);
+  $('elapsed').textContent = 'sesión 00:00';
+  $('trend').textContent = ''; $('trend').className = 'trend';
+  document.querySelectorAll('.zfill').forEach((el) => { el.style.width = '0%'; });
+  document.querySelectorAll('.ztime').forEach((el) => { el.textContent = '00:00'; });
+  chartDirty = true; sparkDirty = true;
+}
+$('startBtn').addEventListener('click', () => {
+  if (ended) { resetSession(); ended = false; }
+  stopped = false;
+  syncControls();
+  setBadge('conectado · esperando señal', '');
+});
 $('stopBtn').addEventListener('click', () => {
-  if (stopped || !samples.length) return;
+  if (stopped) return;
   stopped = true;
-  $('stopBtn').hidden = true;
-  $('pngBtn').hidden = false;
-  setBadge('sesión detenida', 'stale');
+  syncControls();
+  setBadge('sesión en pausa', 'stale');
+});
+$('endBtn').addEventListener('click', () => {
+  if (ended || !samples.length) return;
+  stopped = true; ended = true;
+  syncControls();
+  setBadge('sesión terminada', 'stale');
 });
 
 function buildActivityPng() {
@@ -1081,6 +1189,7 @@ function buildActivityPng() {
   const zy = 710, zw = (W - 80) / ZONES.length;
   const times = document.querySelectorAll('.ztime');
   const fills = document.querySelectorAll('.zfill');
+  const ranges = document.querySelectorAll('.zrange');
   ZONES.forEach((z, i) => {
     const x = 40 + i * zw;
     ctx.textAlign = 'left'; ctx.fillStyle = z[1]; ctx.font = '700 15px system-ui';
@@ -1090,6 +1199,8 @@ function buildActivityPng() {
     ctx.fillStyle = '#0e1219'; ctx.fillRect(x + 8, zy + 32, zw - 24, 10);
     ctx.fillStyle = z[1];
     ctx.fillRect(x + 8, zy + 32, (zw - 24) * parseFloat(fills[i].style.width) / 100, 10);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#8b96a5'; ctx.font = '12px system-ui';
+    ctx.fillText(ranges[i].textContent, x + 8, zy + 58);
   });
   return c;
 }
