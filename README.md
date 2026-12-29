@@ -85,9 +85,11 @@ from the phone sensor when it has one — most phones do not, and then no
 temperature is sent rather than inventing one. The dashboard and `/live`
 then show a map (Leaflet + OpenStreetMap, loaded from CDN; without
 internet they degrade to text-only coordinates/altitude/temperature) with
-a glowing dot at the current position. Turning the switch off sends
-`state:"off"` and the map disappears immediately; if location data stops
-arriving for 30 s, the panels hide themselves too. Coordinates are never
+a glowing dot at the current position. The app re-sends the last known
+position every 10 s (heartbeat), so the map stays up even when the phone
+is standing still indoors and GPS stops delivering updates. Turning the
+switch off sends `state:"off"` and the map disappears immediately; if
+location data stops arriving for 60 s, the panels hide themselves too. Coordinates are never
 exposed on `/health` (only timestamps), but remember there is still no
 authentication: anyone with the server URL can watch the dashboard, so
 only share location on a server you control.
