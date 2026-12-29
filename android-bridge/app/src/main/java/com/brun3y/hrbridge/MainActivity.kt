@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private var etIgUrl: EditText? = null
     private var etIgKey: EditText? = null
     private var swIgSave: Switch? = null
+    private var swIgCamera: Switch? = null
     private var tvIgStatus: TextView? = null
     private var btnIgToggle: Button? = null
     private var igPreview: SurfaceView? = null
@@ -192,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         etIgUrl = findViewById(R.id.etIgUrl)
         etIgKey = findViewById(R.id.etIgKey)
         swIgSave = findViewById(R.id.swIgSave)
+        swIgCamera = findViewById(R.id.swIgCamera)
         tvIgStatus = findViewById(R.id.tvIgStatus)
         btnIgToggle = findViewById(R.id.btnIgToggle)
         igPreview = findViewById(R.id.igPreview)
@@ -911,6 +913,15 @@ class MainActivity : AppCompatActivity() {
      */
     private fun setupInstagram() {
         val spinner = spIgProfile ?: return
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        swIgCamera?.isChecked =
+            prefs.getBoolean(BridgeService.KEY_IG_USE_CAMERA, true)
+        swIgCamera?.setOnCheckedChangeListener { _, checked ->
+            prefs.edit()
+                .putBoolean(BridgeService.KEY_IG_USE_CAMERA, checked)
+                .apply()
+            refresh()
+        }
         reloadIgProfiles(selectId = null)
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
@@ -936,7 +947,8 @@ class MainActivity : AppCompatActivity() {
                 ContextCompat.startForegroundService(this, intent)
                 igPreview?.let { InstagramLiveStreamer.detachPreview(it) }
                 refresh()
-            } else if (!hasCameraPermission()) {
+            } else if (swIgCamera?.isChecked == true &&
+                !hasCameraPermission()) {
                 ActivityCompat.requestPermissions(
                     this, arrayOf(Manifest.permission.CAMERA), REQ_IG_CAMERA
                 )

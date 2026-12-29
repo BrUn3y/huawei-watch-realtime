@@ -85,6 +85,8 @@
     <string name="ig_save_credentials">Guardar credenciales en este teléfono</string>
     <string name="ig_save_note">Se guardan cifradas en el teléfono (AES-GCM + Android Keystore), fuera de copias de seguridad. La clave se muestra enmascarada.</string>
     <string name="ig_btn_send">Enviar señal</string>
+    <string name="ig_use_camera">Usar cámara</string>
+    <string name="ig_use_camera_note">Apagado: se transmite solo el dashboard tipo /live (BPM, gráfica, métricas y zonas), sin abrir la cámara ni pedir su permiso.</string>
     <string name="ig_btn_stop_sending">Detener envío</string>
     <string name="ig_btn_delete_profile">Eliminar perfil</string>
     <string name="ig_btn_switch_camera">Cambiar cámara</string>
