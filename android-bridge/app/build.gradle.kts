@@ -11,8 +11,8 @@ android {
         applicationId = "com.brun3y.hrbridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.2.1"
+        versionCode = 6
+        versionName = "1.3"
     }
 
     buildTypes {
@@ -55,4 +55,8 @@ dependencies {
     // mantenido de Stream en Maven Central, que conserva el paquete
     // org.webrtc.* y la misma API (PeerConnection, Camera2Capturer…).
     implementation("io.getstream:stream-webrtc-android:1.3.10")
+    // Instagram Live por RTMPS (RootEncoder, Apache-2.0, vía JitPack):
+    // cámara Camera2 + H.264 + AAC silencioso + filtros OpenGL para el
+    // overlay BPM/zona/gráfica. Sin audio de micrófono.
+    implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
 }

@@ -49,6 +49,28 @@ object BridgeState {
     @Volatile var videoFrontCamera: Boolean = true
     @Volatile var videoStatus: String? = null
 
+    /** Epoch ms de la última muestra del reloj (para «sin señal»). */
+    @Volatile var lastSampleAt: Long = 0L
+
+    /**
+     * Instagram Live (RTMPS directo, sin servidor): estado publicado por
+     * InstagramLiveStreamer para la UI y la notificación. Nunca contiene
+     * URL ni clave.
+     */
+    enum class IgState {
+        OFF, CONNECTING, SENDING, RECONNECTING, AUTH_ERROR, ERROR
+    }
+
+    @Volatile var igState: IgState = IgState.OFF
+    @Volatile var igStatus: String? = null
+    @Volatile var igProfileName: String? = null
+
+    /**
+     * Credenciales de sesión sin guardar: solo en memoria, se limpian al
+     * arrancar el envío y desaparecen al cerrar la app. Nunca persistir.
+     */
+    @Volatile var igSessionProfile: IgCredentialStore.Profile? = null
+
     /** Lo invoca el servicio tras cada cambio; la UI decide el hilo. */
     @Volatile var listener: (() -> Unit)? = null
 

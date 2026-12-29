@@ -97,6 +97,7 @@ class BridgeService : Service() {
 
     @Volatile private var running = false
     private var serverUrl: String? = null
+    @Volatile private var igCameraWanted = false
 
     // --- BLE ---
     private var bleState = BleState.SEARCHING
@@ -180,6 +181,48 @@ class BridgeService : Service() {
         }
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        if (intent?.action == ACTION_STOP_IG) {
+            // Detener envío de Instagram (desde la app o la notificación):
+            // libera cámara/codificador; la sesión del reloj sigue.
+            InstagramLiveStreamer.stop()
+            if (running) {
+                startForegroundWithNotification()
+                publishState()
+            }
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_START_IG) {
+            // El perfil viaja por ID y se descifra aquí: la URL/clave
+            // nunca van en intents, logs ni notificaciones. Sin perfil
+            // guardado, la actividad pasa credenciales de sesión por
+            // BridgeState en memoria (igSessionProfile) y se limpian al usar.
+            val profileId = intent.getStringExtra(EXTRA_IG_PROFILE_ID)
+            val profile = if (profileId != null) {
+                IgCredentialStore.list(this).firstOrNull { it.id == profileId }
+            } else {
+                BridgeState.igSessionProfile.also {
+                    BridgeState.igSessionProfile = null
+                }
+            }
+            if (profile == null) {
+                BridgeState.igState = BridgeState.IgState.ERROR
+                BridgeState.igStatus =
+                    "No se encontró el perfil de Instagram elegido"
+                publishState()
+                return START_STICKY
+            }
+            // FGS con tipo camera antes de abrir la cámara (app en primer
+            // plano al pulsar Enviar señal; luego sigue al cambiar a Chrome).
+            igCameraWanted = true
+            startForegroundWithNotification()
+            val front = prefs.getBoolean(KEY_VIDEO_FRONT, true)
+            InstagramLiveStreamer.onStateChanged = { publishState() }
+            InstagramLiveStreamer.start(this, profile, front)
+            publishState()
+            return START_STICKY
+        }
 
         if (intent?.action == ACTION_SET_LOCATION) {
             // Interruptor de ubicación movido con el servicio vivo (o justo
@@ -473,6 +516,7 @@ class BridgeService : Service() {
     private fun onHrValue(value: ByteArray) {
         val sample = HrParser.parse(value) ?: return
         BridgeState.bpm = sample.bpm
+        BridgeState.lastSampleAt = System.currentTimeMillis()
         // Si Bruney editó su perfil con el servicio vivo, recalcular.
         if (BridgeState.profileVersion != appliedProfileVersion) {
             appliedProfileVersion = BridgeState.profileVersion
@@ -891,7 +935,7 @@ class BridgeService : Service() {
         // texto de estado/espectadores (el BPM solo no la repostea).
         val now = System.currentTimeMillis()
         val text = "${statusText()}|${VideoStreamer.isStreaming}|" +
-            "${BridgeState.videoViewers}"
+            "${BridgeState.videoViewers}|${BridgeState.igState}"
         if (text == lastNotificationText &&
             now - lastNotificationAt < NOTIFICATION_MIN_INTERVAL_MS
         ) {
@@ -924,15 +968,36 @@ class BridgeService : Service() {
         val videoText = if (VideoStreamer.isStreaming) {
             " · VIDEO en vivo (${BridgeState.videoViewers})"
         } else ""
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val igText = when (BridgeState.igState) {
+            BridgeState.IgState.SENDING -> " · Instagram: enviando señal"
+            BridgeState.IgState.CONNECTING -> " · Instagram: conectando"
+            BridgeState.IgState.RECONNECTING -> " · Instagram: reconectando"
+            else -> ""
+        }
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_heart)
             .setContentTitle(getString(R.string.notif_title))
-            .setContentText("$bpmText · ${statusText()}$videoText")
+            .setContentText("$bpmText · ${statusText()}$videoText$igText")
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        if (InstagramLiveStreamer.isActive) {
+            val stopIg = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, BridgeService::class.java)
+                    .setAction(ACTION_STOP_IG),
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                R.drawable.ic_heart,
+                getString(R.string.ig_btn_stop_sending),
+                stopIg
+            )
+        }
+        return builder.build()
     }
 
     private fun startForegroundWithNotification() {
@@ -951,7 +1016,9 @@ class BridgeService : Service() {
             // interruptor y el botón Iniciar se accionan con la app en
             // primer plano, y después el video sigue con pantalla apagada
             // mientras el servicio viva.
-            if (shareVideo && hasCameraPermission() &&
+            if ((shareVideo || igCameraWanted ||
+                    InstagramLiveStreamer.isActive) &&
+                hasCameraPermission() &&
                 Build.VERSION.SDK_INT >= 30
             ) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
@@ -963,6 +1030,8 @@ class BridgeService : Service() {
     }
 
     private fun stopEverything() {
+        InstagramLiveStreamer.stop()
+        igCameraWanted = false
         if (shareLocation) sendLocationOff()
         // Anunciar video off y cerrar espectadores en el hilo de video,
         // sin bloquear el principal. Los hooks no se anulan aquí: el
@@ -1006,6 +1075,9 @@ class BridgeService : Service() {
         const val ACTION_STOP = "com.brun3y.hrbridge.ACTION_STOP"
         const val ACTION_SET_LOCATION = "com.brun3y.hrbridge.ACTION_SET_LOCATION"
         const val ACTION_SET_VIDEO = "com.brun3y.hrbridge.ACTION_SET_VIDEO"
+        const val ACTION_START_IG = "com.brun3y.hrbridge.ACTION_START_IG"
+        const val ACTION_STOP_IG = "com.brun3y.hrbridge.ACTION_STOP_IG"
+        const val EXTRA_IG_PROFILE_ID = "extra_ig_profile_id"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_SHARE_LOCATION = "extra_share_location"
         const val EXTRA_SHARE_VIDEO = "extra_share_video"

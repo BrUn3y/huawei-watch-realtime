@@ -47,7 +47,8 @@ Requires JDK 17 and the Android SDK (platform 34, build-tools 34.0.0).
 
 Pinned, mutually compatible versions: Gradle 8.7, AGP 8.5.2, Kotlin 2.0.20,
 compile/target SDK 34, minSdk 26. External dependencies: OkHttp (WebSocket),
-ZXing (QR scanner), WebRTC (live video, see below) and minimal AndroidX
+ZXing (QR scanner), WebRTC (live video), RootEncoder (Instagram Live
+RTMPS, Apache-2.0 via JitPack) and minimal AndroidX
 core/appcompat. UI with Views/XML, no Compose.
 
 > **WebRTC dependency note:** the classic `org.webrtc:google-webrtc`
@@ -143,9 +144,9 @@ the switch turns back off). While it is on, the app announces
 `{"type":"video","state":"on","source":"android-bridge"}` over the existing
 WebSocket (and re-announces after every reconnect), and each viewer who
 opens the dashboard or `/live` gets a WebRTC peer connection with the phone
-camera: **video only, no audio**, 720×1280@30 portrait, front camera by
+camera: **video only, no audio**, 540×960@24 portrait, front camera by
 default (switchable to the rear camera from the Transmisión section or from
-the preview), capped at ~2 Mbps per viewer. Turning the switch off or
+the preview), capped at ~1.2 Mbps per viewer, H.264 hardware encoding. Turning the switch off or
 stopping the bridge announces `"state":"off"` before closing, and the video
 panel disappears for viewers. The video keeps going with the screen off or
 the app in the background while the switch is on and the service is alive;
@@ -183,6 +184,57 @@ Video limits, honestly:
 - **No authentication**, like the rest of the MVP: while the switch is on,
   anyone who can reach your server can watch the video. Only stream to a
   server of your own, and turn the switch off when you are done.
+
+## Instagram Live (optional, RTMPS, no server)
+
+The **Instagram Live** section streams straight from the phone to
+Instagram over RTMPS — no project server and no computer sending video.
+The app composes a vertical 9:16 picture (720×1280@30, H.264) with the
+phone camera plus an overlay with BPM, zone and the 10-minute chart, and a
+silent AAC track (the microphone is never captured and `RECORD_AUDIO` is
+never requested). The watch session can run **without a WebSocket URL**:
+tap **Iniciar** with the URL field empty and the BPM still feeds the
+overlay. If the watch disconnects, the overlay shows *Sin señal del reloj*
+and recovers when it reconnects. The map and silhouette filter are a later
+stage (see [`../docs/plan-android-instagram-live.md`](../docs/plan-android-instagram-live.md)).
+
+Only one camera capture runs at a time: while Instagram Live is sending,
+the WebRTC video switch cannot open the camera, and vice versa. The
+foreground service keeps the capture alive when you switch to Chrome;
+**Detener envío** is available in the app and in the persistent
+notification, and stopping releases camera and encoder.
+
+### Live Producer steps
+
+1. Open Instagram Live Producer in Chrome (desktop mode on the phone works
+   for a practice session) and create a live; copy the **stream URL**
+   (`rtmps://…`) and the **stream key**.
+2. In the app, paste URL and key in the Instagram Live section. With
+   **Guardar credenciales en este teléfono** on, they are stored as a named
+   profile (e.g. *Cuenta principal*); with it off they live only in memory
+   for that session and disappear when the app closes.
+3. Tap **Enviar señal**. States: *Conectando* → *Enviando señal* →
+   *Reconectando* on network drops (retries with the session credentials).
+   If Instagram rejects the credentials, retries stop and the app asks you
+   to update URL and key.
+4. When the signal arrives, tap **Iniciar directo** in Live Producer to
+   make it public. To finish, end the live in Instagram first, then tap
+   **Detener envío** in the app.
+
+### Saved profiles and key replacement
+
+Meta renews the Live Producer key every time it is used, so expect to
+paste a fresh URL+key before each live. Selecting a saved profile loads
+both values (key masked); editing them and sending with saving on replaces
+the pair together and applies to that send. **Eliminar perfil** removes it.
+Profiles are encrypted with AES-GCM using an Android Keystore key, stored
+in private no-backup storage and excluded from Auto Backup/cloud backup;
+the URL and key never appear in logs, notifications or error messages.
+
+Honest status: this mode is implemented and compiles in CI, but it has not
+yet been validated against real Instagram for 30 minutes on hardware —
+start with a Live Producer practice session. Upload is ~2.5 Mbps
+(≈1.1 GB/hour); on mobile data, a time-based unlimited package helps.
 
 ## Honest limitations
 
