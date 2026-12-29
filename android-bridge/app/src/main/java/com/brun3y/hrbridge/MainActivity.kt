@@ -33,11 +33,13 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import org.webrtc.SurfaceViewRenderer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,8 +47,10 @@ import kotlin.math.roundToInt
 
 /**
  * UI estilo dashboard neón: BPM gigante que late con color de zona, gráfica
- * en vivo, tarjetas de métricas oscuras, barras de tiempo en zona, URL del
- * servidor, Iniciar/Detener y ajustes personales. El trabajo vive en
+ * en vivo, tarjetas de métricas oscuras, barras de tiempo en zona y
+ * secciones Conexión (URL/QR/Iniciar-Detener), Transmisión (ubicación +
+ * video WebRTC, ambos apagados por defecto, con vista previa Live de
+ * encuadre estilo /live) y ajustes personales plegados. El trabajo vive en
  * BridgeService; esta actividad pide permisos, arranca/detiene el servicio,
  * guarda el perfil y refleja BridgeState (~1 vez/s, al ritmo de las
  * muestras). El historial de la gráfica se acumula aquí desde el BPM
@@ -72,6 +76,31 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swShareLocation: Switch
     private lateinit var tvLocationStatus: TextView
     private var syncingLocationSwitch = false
+    private lateinit var swShareVideo: Switch
+    private lateinit var tvVideoStatus: TextView
+    private lateinit var btnSwitchCamera: Button
+    private var syncingVideoSwitch = false
+    private lateinit var btnSettingsHeader: TextView
+    private lateinit var settingsContent: LinearLayout
+    private var settingsExpanded = false
+
+    // Vista previa Live (overlay 9:16 estilo /live; mismos IDs en ambas
+    // orientaciones, en horizontal como columna centrada).
+    private lateinit var previewOverlay: FrameLayout
+    private lateinit var previewRenderer: SurfaceViewRenderer
+    private lateinit var tvPreviewBadge: TextView
+    private lateinit var tvPreviewMode: TextView
+    private lateinit var tvPreviewElapsed: TextView
+    private lateinit var tvPreviewBpm: TextView
+    private lateinit var tvPreviewZone: TextView
+    private lateinit var tvPreviewPct: TextView
+    private lateinit var previewChart: HrChartView
+    private lateinit var btnPreviewSwitchCamera: Button
+    private lateinit var pvDuration: TextView
+    private lateinit var pvAvg: TextView
+    private lateinit var pvMax: TextView
+    private lateinit var pvKcal: TextView
+    private var previewOpen = false
 
     // Solo existen en layout-land (modo horizontal estilo dashboard); en
     // vertical son null y todo su uso va protegido.
@@ -130,6 +159,25 @@ class MainActivity : AppCompatActivity() {
         tvElapsed = findViewById(R.id.tvElapsed)
         swShareLocation = findViewById(R.id.swShareLocation)
         tvLocationStatus = findViewById(R.id.tvLocationStatus)
+        swShareVideo = findViewById(R.id.swShareVideo)
+        tvVideoStatus = findViewById(R.id.tvVideoStatus)
+        btnSwitchCamera = findViewById(R.id.btnSwitchCamera)
+        btnSettingsHeader = findViewById(R.id.btnSettingsHeader)
+        settingsContent = findViewById(R.id.settingsContent)
+        previewOverlay = findViewById(R.id.previewOverlay)
+        previewRenderer = findViewById(R.id.previewRenderer)
+        tvPreviewBadge = findViewById(R.id.tvPreviewBadge)
+        tvPreviewMode = findViewById(R.id.tvPreviewMode)
+        tvPreviewElapsed = findViewById(R.id.tvPreviewElapsed)
+        tvPreviewBpm = findViewById(R.id.tvPreviewBpm)
+        tvPreviewZone = findViewById(R.id.tvPreviewZone)
+        tvPreviewPct = findViewById(R.id.tvPreviewPct)
+        previewChart = findViewById(R.id.previewChart)
+        btnPreviewSwitchCamera = findViewById(R.id.btnPreviewSwitchCamera)
+        pvDuration = findViewById(R.id.pvDuration)
+        pvAvg = findViewById(R.id.pvAvg)
+        pvMax = findViewById(R.id.pvMax)
+        pvKcal = findViewById(R.id.pvKcal)
 
         // Reenganche tras girar: si el puente ya corría, no tratarlo como
         // sesión nueva (eso vaciaría el historial compartido).
@@ -139,10 +187,16 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         etUrl.setText(prefs.getString(KEY_URL, ""))
 
+        BridgeState.videoFrontCamera =
+            prefs.getBoolean(BridgeService.KEY_VIDEO_FRONT, true)
+
         buildMetricCards()
         buildZoneBars()
         setupSettings()
         setupLocationSwitch()
+        setupVideoSwitch()
+        setupPreview()
+        setupSettingsCollapse()
         applyZoneColor(currentColor)
 
         btnToggle.setOnClickListener {
@@ -172,10 +226,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        // La vista previa se cierra al salir de la app o girar: si era solo
+        // encuadre local, la cámara se apaga (privacidad); si se está
+        // transmitiendo, el video sigue en el servicio sin la previa.
+        if (previewOpen) closePreview()
         BridgeState.listener = null
         stopBeat()
         colorAnimator?.cancel()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (previewOpen) closePreview()
+        super.onDestroy()
     }
 
     // ------------------------------------------------------------- Métricas
@@ -417,6 +480,8 @@ class MainActivity : AppCompatActivity() {
         metricValueViews.forEachIndexed { i, view -> view.text = values[i] }
         updateZoneBars(m)
         refreshLocationStatus()
+        refreshVideoStatus()
+        if (previewOpen) refreshPreview()
     }
 
     /** Acumula el BPM publicado para la gráfica; limpia al iniciar sesión. */
@@ -678,6 +743,233 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------- Transmitir video
+
+    /**
+     * Interruptor de video (apagado por defecto), mismo patrón que el de
+     * ubicación: al encenderlo se pide CAMERA si falta y si Bruney lo niega
+     * el interruptor vuelve a apagado. La intención se persiste; la captura
+     * solo arranca con el puente corriendo (si no corre, arranca al pulsar
+     * Iniciar) y se puede encender/apagar sin reiniciar la sesión.
+     */
+    private fun setupVideoSwitch() {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(BridgeService.KEY_SHARE_VIDEO, false)
+        BridgeState.shareVideo = enabled
+        syncingVideoSwitch = true
+        swShareVideo.isChecked = enabled
+        syncingVideoSwitch = false
+        swShareVideo.setOnCheckedChangeListener { _, isChecked ->
+            if (syncingVideoSwitch) return@setOnCheckedChangeListener
+            if (isChecked && !hasCameraPermission()) {
+                ActivityCompat.requestPermissions(
+                    this, arrayOf(Manifest.permission.CAMERA), REQ_VIDEO_CAMERA
+                )
+                return@setOnCheckedChangeListener
+            }
+            applyShareVideo(isChecked)
+        }
+        btnSwitchCamera.setOnClickListener {
+            VideoStreamer.switchCamera(this)
+            refresh()
+        }
+    }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            this, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private fun applyShareVideo(enabled: Boolean) {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(BridgeService.KEY_SHARE_VIDEO, enabled).apply()
+        BridgeState.shareVideo = enabled
+        if (BridgeState.running) {
+            val intent = Intent(this, BridgeService::class.java)
+                .setAction(BridgeService.ACTION_SET_VIDEO)
+                .putExtra(BridgeService.EXTRA_SHARE_VIDEO, enabled)
+            ContextCompat.startForegroundService(this, intent)
+        }
+        refresh()
+    }
+
+    private fun refreshVideoStatus() {
+        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(BridgeService.KEY_SHARE_VIDEO, false)
+        if (swShareVideo.isChecked != enabled) {
+            syncingVideoSwitch = true
+            swShareVideo.isChecked = enabled
+            syncingVideoSwitch = false
+        }
+        tvVideoStatus.text = when {
+            VideoStreamer.mode == VideoStreamer.Mode.PREVIEW_ONLY ->
+                BridgeState.videoStatus ?: getString(R.string.preview_local_note)
+            !enabled -> getString(R.string.video_status_off)
+            !BridgeState.running -> getString(R.string.video_status_pending)
+            else -> BridgeState.videoStatus
+                ?: getString(R.string.video_status_starting)
+        }
+        val cameraLabel = getString(
+            R.string.btn_camera_format,
+            getString(
+                if (BridgeState.videoFrontCamera) R.string.camera_front
+                else R.string.camera_back
+            )
+        )
+        btnSwitchCamera.text = cameraLabel
+        btnPreviewSwitchCamera.text = cameraLabel
+    }
+
+    // ---------------------------------------------------- Vista previa Live
+
+    /**
+     * Vista previa de encuadre con la maqueta de /live. Decisión de
+     * privacidad: si el video está apagado, la previa enciende solo la
+     * captura local (sin anunciar nada ni aceptar espectadores) y al
+     * cerrarla la cámara se apaga; si ya se está transmitiendo, se adjunta
+     * a la misma captura en vivo y cerrarla no detiene la transmisión.
+     */
+    private fun setupPreview() {
+        findViewById<Button>(R.id.btnPreviewLive).setOnClickListener {
+            openPreviewIfPermitted()
+        }
+        findViewById<Button>(R.id.btnPreviewClose).setOnClickListener {
+            closePreview()
+        }
+        btnPreviewSwitchCamera.setOnClickListener {
+            VideoStreamer.switchCamera(this)
+            refresh()
+        }
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (previewOpen) {
+                        closePreview()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        )
+    }
+
+    private fun openPreviewIfPermitted() {
+        if (!hasCameraPermission()) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PREVIEW
+            )
+            return
+        }
+        openPreview()
+    }
+
+    private fun openPreview() {
+        if (!VideoStreamer.isStreaming) {
+            val front = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(BridgeService.KEY_VIDEO_FRONT, true)
+            if (!VideoStreamer.startPreviewOnly(this, front)) {
+                Toast.makeText(
+                    this,
+                    BridgeState.videoStatus ?: "No se pudo abrir la cámara",
+                    Toast.LENGTH_LONG
+                ).show()
+                refresh()
+                return
+            }
+        }
+        previewOpen = true
+        previewOverlay.visibility = View.VISIBLE
+        if (!VideoStreamer.attachPreview(previewRenderer)) {
+            Toast.makeText(
+                this, "No se pudo mostrar la cámara", Toast.LENGTH_LONG
+            ).show()
+            closePreview()
+            return
+        }
+        refresh()
+    }
+
+    private fun closePreview() {
+        if (!previewOpen) return
+        previewOpen = false
+        // Liberar el renderer (init/release van en pareja) y, si era solo
+        // encuadre local, apagar la cámara. Si se transmite, no se toca.
+        VideoStreamer.detachPreview(previewRenderer)
+        VideoStreamer.stopPreviewOnly()
+        previewOverlay.visibility = View.GONE
+        refresh()
+    }
+
+    /** Maqueta de /live con datos reales de BridgeState (o --/— sin señal). */
+    private fun refreshPreview() {
+        val bpm = BridgeState.bpm
+        val m = BridgeState.metrics
+        val streaming = VideoStreamer.isStreaming
+        tvPreviewBadge.setText(
+            if (streaming) R.string.preview_badge_live
+            else R.string.preview_badge_local
+        )
+        tvPreviewBadge.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (streaming) ZONE_COLORS[4] else ZONE_COLORS[0])
+        )
+        tvPreviewMode.text = when {
+            streaming -> getString(
+                R.string.preview_live_note_format, BridgeState.videoViewers
+            )
+            VideoStreamer.mode == VideoStreamer.Mode.OFF ->
+                BridgeState.videoStatus ?: getString(R.string.preview_local_note)
+            else -> getString(R.string.preview_local_note)
+        }
+        tvPreviewElapsed.text = getString(
+            R.string.elapsed_format, fmtClock(m?.durationSec ?: 0.0)
+        )
+        tvPreviewBpm.text = bpm?.toString() ?: "--"
+        tvPreviewBpm.setTextColor(currentColor)
+        tvPreviewBpm.setShadowLayer(dp(18).toFloat(), 0f, 0f, currentColor)
+        val zi = m?.zoneIndex
+        if (zi != null && bpm != null) {
+            tvPreviewZone.text = ZONE_NAMES[zi]
+            tvPreviewZone.backgroundTintList =
+                ColorStateList.valueOf(Color.parseColor(ZONE_COLORS[zi]))
+        } else {
+            tvPreviewZone.text = getString(R.string.zone_none)
+            tvPreviewZone.backgroundTintList =
+                ColorStateList.valueOf(Color.parseColor(ZONE_COLORS[0]))
+        }
+        tvPreviewPct.text = m?.pctMax?.let {
+            getString(R.string.pct_max_format, it.roundToInt().toString())
+        } ?: ""
+        previewChart.setData(history, currentColor)
+        val values = metricValues(m)
+        pvDuration.text = values[0]
+        pvAvg.text = values[3]
+        pvMax.text = values[5]
+        pvKcal.text = values[8]
+    }
+
+    // -------------------------------------------------- Ajustes plegados
+
+    /** Ajustes personales colapsables, cerrados por defecto. */
+    private fun setupSettingsCollapse() {
+        settingsContent.visibility =
+            if (settingsExpanded) View.VISIBLE else View.GONE
+        updateSettingsHeader()
+        btnSettingsHeader.setOnClickListener {
+            settingsExpanded = !settingsExpanded
+            settingsContent.visibility =
+                if (settingsExpanded) View.VISIBLE else View.GONE
+            updateSettingsHeader()
+        }
+    }
+
+    private fun updateSettingsHeader() {
+        btnSettingsHeader.text =
+            getString(R.string.settings_title) +
+                if (settingsExpanded) "  ▾" else "  ▸"
+    }
+
     // ---------------------------------------------------------- Escaneo QR
 
     private fun scanQrIfPermitted() {
@@ -784,6 +1076,30 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+        if (requestCode == REQ_VIDEO_CAMERA) {
+            if (hasCameraPermission()) {
+                applyShareVideo(true)
+            } else {
+                syncingVideoSwitch = true
+                swShareVideo.isChecked = false
+                syncingVideoSwitch = false
+                Toast.makeText(
+                    this, R.string.video_no_permission, Toast.LENGTH_LONG
+                ).show()
+                refresh()
+            }
+            return
+        }
+        if (requestCode == REQ_CAMERA_PREVIEW) {
+            if (hasCameraPermission()) {
+                openPreview()
+            } else {
+                Toast.makeText(
+                    this, R.string.preview_no_camera_permission, Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
         if (requestCode == REQ_CAMERA) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
@@ -837,6 +1153,12 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        // Si la intención de video está encendida pero el permiso de cámara
+        // se revocó, pedirlo al iniciar; si se niega, el puente de FC
+        // arranca igual y el video avisa en su línea de estado.
+        val shareVideo = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(BridgeService.KEY_SHARE_VIDEO, false)
+        if (shareVideo) perms.add(Manifest.permission.CAMERA)
         return perms
     }
 
@@ -872,6 +1194,8 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_PERMISSIONS = 1001
         private const val REQ_CAMERA = 1002
         private const val REQ_LOCATION = 1003
+        private const val REQ_VIDEO_CAMERA = 1004
+        private const val REQ_CAMERA_PREVIEW = 1005
 
         // Mismos nombres/colores de zona que el dashboard.
         private val ZONE_NAMES = listOf(

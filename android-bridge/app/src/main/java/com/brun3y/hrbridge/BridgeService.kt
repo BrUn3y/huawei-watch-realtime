@@ -71,6 +71,15 @@ import java.util.concurrent.TimeUnit
  * Al desactivarlo manda {"type":"location","state":"off"} para que el
  * dashboard y /live oculten el mapa al instante.
  *
+ * Video en vivo WebRTC (opcional, apagado por defecto): si Bruney activa
+ * «Transmitir video», anuncia {"type":"video","state":"on","ts":…,
+ * "source":"android-bridge"} por el mismo WebSocket (y lo reanuncia tras
+ * cada reconexión) y VideoStreamer atiende la señalización de cada
+ * espectador. Al apagar el interruptor o detener el servicio anuncia
+ * "state":"off" antes de cerrar. Solo video, sin audio. La captura sigue
+ * con la pantalla apagada mientras el interruptor esté activo y el
+ * servicio vivo (tipo de FGS camera, ver startForegroundWithNotification).
+ *
  * Ambos lados reconectan solos con backoff exponencial. No se usa WakeLock:
  * el servicio en primer plano basta para recibir callbacks BLE y mantener el
  * socket con la pantalla apagada.
@@ -115,6 +124,9 @@ class BridgeService : Service() {
     private var lastTempSentAt = 0L
     private var lastTempValue: Double? = null
 
+    // --- Video WebRTC (opcional) ---
+    private var shareVideo = false
+
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!running) return
@@ -141,6 +153,17 @@ class BridgeService : Service() {
             btStateReceiver,
             IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
         )
+        hookVideoStreamer()
+    }
+
+    /**
+     * VideoStreamer es un singleton de proceso (la actividad adjunta la
+     * vista previa a su captura); el servicio le inyecta el envío de
+     * señalización por este WebSocket y el refresco de la notificación.
+     */
+    private fun hookVideoStreamer() {
+        VideoStreamer.signalSender = { json -> sendJson(json) }
+        VideoStreamer.onStateChanged = { publishState() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -167,6 +190,31 @@ class BridgeService : Service() {
             }
             return START_STICKY
         }
+
+        if (intent?.action == ACTION_SET_VIDEO) {
+            // Interruptor de video movido con el servicio vivo: guardar y
+            // aplicar al momento, igual que el de ubicación.
+            shareVideo = intent.getBooleanExtra(EXTRA_SHARE_VIDEO, false)
+            prefs.edit().putBoolean(KEY_SHARE_VIDEO, shareVideo).apply()
+            BridgeState.shareVideo = shareVideo
+            if (running) {
+                hookVideoStreamer()
+                if (shareVideo) {
+                    // Primero reafirmar el FGS con tipo camera (la app está
+                    // en primer plano: el interruptor se acciona ahí) y
+                    // después abrir la cámara.
+                    startForegroundWithNotification()
+                    startVideoStreaming()
+                } else {
+                    // Anunciar off antes de soltar la cámara y el tipo FGS.
+                    sendVideoState(false)
+                    VideoStreamer.stopStreaming()
+                    startForegroundWithNotification()
+                }
+                publishState()
+            }
+            return START_STICKY
+        }
         val rawUrl = intent?.getStringExtra(EXTRA_URL)
             ?: prefs.getString(KEY_URL, null)
         if (rawUrl != null) {
@@ -176,6 +224,9 @@ class BridgeService : Service() {
 
         shareLocation = prefs.getBoolean(KEY_SHARE_LOCATION, false)
         BridgeState.shareLocation = shareLocation
+        shareVideo = prefs.getBoolean(KEY_SHARE_VIDEO, false)
+        BridgeState.shareVideo = shareVideo
+        hookVideoStreamer()
         startForegroundWithNotification()
 
         if (!running) {
@@ -192,11 +243,19 @@ class BridgeService : Service() {
             startScan()
             connectWebSocket()
             applyLocationSharing()
-        } else if (newUrl != serverUrl) {
-            // URL editada con el servicio vivo: reconectar solo el socket.
-            serverUrl = newUrl
-            wsBackoffMs = INITIAL_BACKOFF_MS
-            connectWebSocket()
+            // La intención de video persistida solo se materializa ahora,
+            // con el servicio corriendo (y permiso CAMERA, ver dentro).
+            if (shareVideo) startVideoStreaming()
+        } else {
+            if (newUrl != serverUrl) {
+                // URL editada con el servicio vivo: reconectar solo el socket.
+                serverUrl = newUrl
+                wsBackoffMs = INITIAL_BACKOFF_MS
+                connectWebSocket()
+            }
+            // Intención encendida pero captura caída (p. ej. permiso recién
+            // concedido): reintentar sin reiniciar la sesión.
+            if (shareVideo && !VideoStreamer.isStreaming) startVideoStreaming()
         }
         publishState()
         return START_STICKY
@@ -486,7 +545,27 @@ class BridgeService : Service() {
                     lastLocationJson?.let { sendJson(it) }
                     lastEnvJson?.let { sendJson(it) }
                 }
+                // Reanunciar el video tras (re)conectar: el servidor y los
+                // espectadores nuevos necesitan saber que sigue en vivo.
+                if (VideoStreamer.isStreaming) sendVideoState(true)
                 publishState()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (generation != wsGeneration) return
+                // Solo nos interesa la señalización WebRTC de espectadores;
+                // el resto del tráfico (hr/location de otros puentes) se
+                // ignora. Nuestros propios mensajes llevan from="bridge".
+                try {
+                    val json = JSONObject(text)
+                    if (json.optString("type") == "webrtc" &&
+                        json.optString("from") == "viewer"
+                    ) {
+                        VideoStreamer.handleSignaling(json)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Mensaje WebSocket no parseable", e)
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -720,6 +799,48 @@ class BridgeService : Service() {
         )
     }
 
+    // ------------------------------------------------------ Video WebRTC
+
+    private fun hasCameraPermission(): Boolean =
+        checkSelfPermission(android.Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** Anuncio de video en vivo (protocolo compartido, no cambiar). */
+    private fun sendVideoState(on: Boolean) {
+        sendJson(
+            JSONObject()
+                .put("type", "video")
+                .put("state", if (on) "on" else "off")
+                .put("ts", System.currentTimeMillis())
+                .put("source", "android-bridge")
+        )
+    }
+
+    /**
+     * Arranca la captura y anuncia el video. Sin permiso CAMERA no se
+     * captura ni se anuncia nada, aunque el interruptor esté encendido
+     * (la UI muestra el motivo); el puente de FC sigue funcionando igual.
+     * Si el WebSocket aún no está abierto, el anuncio sale al conectar
+     * (onOpen reanuncia si VideoStreamer está transmitiendo).
+     */
+    private fun startVideoStreaming() {
+        if (!running || !shareVideo || VideoStreamer.isStreaming) return
+        if (!hasCameraPermission()) {
+            BridgeState.videoStatus =
+                "Video activado pero sin permiso de cámara: no se transmite nada"
+            Log.w(TAG, "Transmitir video sin permiso CAMERA; no se transmite")
+            publishState()
+            return
+        }
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val front = prefs.getBoolean(KEY_VIDEO_FRONT, true)
+        if (VideoStreamer.startStreaming(this, front)) {
+            sendVideoState(true)
+        }
+        // Si falló, VideoStreamer ya dejó el error en BridgeState.
+        publishState()
+    }
+
     /** Acepta ws://, wss://, http(s):// o solo el host (asume wss://). */
     private fun normalizeUrl(raw: String): String? {
         val url = raw.trim()
@@ -775,10 +896,13 @@ class BridgeService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val bpmText = BridgeState.bpm?.let { "$it bpm" } ?: "-- bpm"
+        val videoText = if (VideoStreamer.isStreaming) {
+            " · VIDEO en vivo (${BridgeState.videoViewers})"
+        } else ""
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_heart)
             .setContentTitle(getString(R.string.notif_title))
-            .setContentText("$bpmText · ${statusText()}")
+            .setContentText("$bpmText · ${statusText()}$videoText")
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -795,6 +919,18 @@ class BridgeService : Service() {
             if (shareLocation && hasLocationPermission()) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
+            // Igual con camera (tipo desde API 30): solo mientras el
+            // interruptor de video está activo y con permiso CAMERA. Ojo
+            // Android 14+: un FGS tipo camera iniciado con la app en
+            // segundo plano puede quedarse sin acceso a la cámara; aquí el
+            // interruptor y el botón Iniciar se accionan con la app en
+            // primer plano, y después el video sigue con pantalla apagada
+            // mientras el servicio viva.
+            if (shareVideo && hasCameraPermission() &&
+                Build.VERSION.SDK_INT >= 30
+            ) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
             startForeground(NOTIF_ID, notification, types)
         } else {
             startForeground(NOTIF_ID, notification)
@@ -803,6 +939,13 @@ class BridgeService : Service() {
 
     private fun stopEverything() {
         if (shareLocation) sendLocationOff()
+        // Anunciar video off (y bye a cada espectador) antes de cerrar el
+        // WebSocket. Si la vista previa local está abierta, la captura
+        // sigue solo para encuadrar; no se transmite nada más.
+        if (VideoStreamer.isStreaming) sendVideoState(false)
+        VideoStreamer.stopStreaming()
+        VideoStreamer.signalSender = null
+        VideoStreamer.onStateChanged = null
         running = false
         handler.removeCallbacksAndMessages(null)
         stopScan()
@@ -826,11 +969,18 @@ class BridgeService : Service() {
         private const val PREFS = "hr_bridge"
         private const val KEY_URL = "server_url"
         const val KEY_SHARE_LOCATION = "share_location"
+        const val KEY_SHARE_VIDEO = "share_video"
+        const val KEY_VIDEO_FRONT = "video_front_camera"
+
+        /** Nombre de preferencias compartido con VideoStreamer (= PREFS). */
+        const val PREFS_NAME = "hr_bridge"
 
         const val ACTION_STOP = "com.brun3y.hrbridge.ACTION_STOP"
         const val ACTION_SET_LOCATION = "com.brun3y.hrbridge.ACTION_SET_LOCATION"
+        const val ACTION_SET_VIDEO = "com.brun3y.hrbridge.ACTION_SET_VIDEO"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_SHARE_LOCATION = "extra_share_location"
+        const val EXTRA_SHARE_VIDEO = "extra_share_video"
 
         private const val LOCATION_INTERVAL_MS = 2_000L
         // 0 m: con distancia mínima, estando quieto no llegan updates y el

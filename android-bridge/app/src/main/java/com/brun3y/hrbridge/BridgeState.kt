@@ -35,6 +35,20 @@ object BridgeState {
     @Volatile var tempC: Double? = null
     @Volatile var hasTempSensor: Boolean? = null
 
+    /**
+     * Transmitir video WebRTC (apagado por defecto). [shareVideo] es la
+     * intención del interruptor (persistida); la captura solo arranca con
+     * el servicio corriendo y permiso CAMERA concedido. VideoStreamer
+     * publica aquí si la cámara está activa ([videoActive], también en
+     * vista previa local sin transmitir), cuántos espectadores hay
+     * conectados, qué cámara se usa y el texto de estado/error visible.
+     */
+    @Volatile var shareVideo: Boolean = false
+    @Volatile var videoActive: Boolean = false
+    @Volatile var videoViewers: Int = 0
+    @Volatile var videoFrontCamera: Boolean = true
+    @Volatile var videoStatus: String? = null
+
     /** Lo invoca el servicio tras cada cambio; la UI decide el hilo. */
     @Volatile var listener: (() -> Unit)? = null
 
@@ -56,6 +70,13 @@ object BridgeState {
         bpm = null
         status = "Detenido"
         sentCount = 0
+        // La intención de video (shareVideo) y la cámara elegida se
+        // conservan; lo que se apaga al detener es la transmisión.
+        videoViewers = 0
+        if (!VideoStreamer.isCapturing) {
+            videoActive = false
+            videoStatus = null
+        }
         // metrics se conserva: al detener queda el resumen de la sesión.
         notifyChanged()
     }
