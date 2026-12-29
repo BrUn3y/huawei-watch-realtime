@@ -342,6 +342,9 @@
   .stage:has(.env-panel:not([hidden])) .bpm-meta { margin-top: 1cqw; gap: 1cqw 2cqw; }
   .stage:has(.env-panel:not([hidden])) .stat { padding-block: 1.5cqw; }
   .stage:has(.env-panel:not([hidden])) .stat.primary { padding-block: 2cqw; }
+  .stage.is-paused :is(.zone, .zrow.active, .orbit-marker-ring, .orbit-marker-core) {
+    animation-play-state: paused;
+  }
 </style>
 </head>
 <body>
@@ -407,7 +410,7 @@
 </main>
 </div>
 
-<script src="/live-environment.js"></script>
+<script src="./live-environment.js"></script>
 <script src="./live-video-filter.js"></script>
 <script>
 'use strict';
@@ -604,6 +607,12 @@ const ZONES = [
 const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const ZONE_RGB = ZONES.map((z) => hexRgb(z[1]));
 const $ = (id) => document.getElementById(id);
+const isPreview = new URLSearchParams(location.search).get('preview') === '1';
+if (!isPreview && window.top === window) {
+  navigator.mediaDevices?.setCaptureHandleConfig?.({
+    handle: 'wristwave-live', exposeOrigin: true, permittedOrigins: [location.origin],
+  });
+}
 
 // Perfil: el mismo que el dashboard guarda en localStorage (sin controles
 // aquí; se ajusta en el dashboard). Sin perfil, defaults del proyecto.
@@ -615,7 +624,7 @@ function loadProfile() {
   } catch { /* perfil corrupto: defaults */ }
   return Object.assign({}, DEFAULT_PROFILE);
 }
-const profile = loadProfile();
+const profile = isPreview ? DEFAULT_PROFILE : loadProfile();
 const engine = createMetricsEngine(profile);
 const maxHr = () => effectiveMaxHr(profile);
 const zoneIndex = (bpm) => zoneIndexFor(bpm, maxHr());
@@ -745,6 +754,7 @@ $('zones').innerHTML = ZONES.map((z) => {
 let samples = [];
 let lastSampleAt = 0;
 let simulated = false;
+let previewPaused = false;
 let sessionMaxBpm = 0;
 let chartDirty = true;
 const MAX_LIVE_LOG_LINES = 36;
@@ -844,9 +854,13 @@ function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
+  if (previewPaused) {
+    if (chartDirty) { drawChart(); chartDirty = false; }
+    return;
+  }
   const last = samples[samples.length - 1];
   const lerpK = 1 - Math.exp(-dt * 7);
-  const fresh = lastSampleAt && Date.now() - lastSampleAt < 6000;
+  const fresh = hasFreshSample();
 
   if (last) {
     shownBpm = shownBpm == null ? last.bpm : shownBpm + (last.bpm - shownBpm) * lerpK;
@@ -1211,7 +1225,7 @@ let lastEnvAt = 0;
 const orbitMap = new LiveEnvironment.OrbitMap($('map'), state => {
   $('mapStatus').hidden = state === 'ready';
   $('mapStatus').textContent = state === 'loading' ? 'Loading map…' : 'Map unavailable';
-});
+}, isPreview ? 'Demo' : undefined);
 const outdoorTemperature = new LiveEnvironment.OutdoorTemperature(reading => {
   const weather = reading.source === 'weather';
   setEnvironmentValue('envTemp', Number.isFinite(reading.tempC) ? `${reading.tempC.toFixed(1)} °C` : '—');
@@ -1545,46 +1559,7 @@ function connect() {
   };
   ws.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-    if (msg.type === 'history') {
-      samples = []; engine.reset(); sessionMaxBpm = 0;
-      document.querySelectorAll('.zrow').forEach((row) => row.classList.remove('active'));
-      shownBpm = null; viewEnd = null; lastSampleAt = 0; probePhase = 0;
-      Object.values(metricAnimation).forEach(state => {
-        state.effects.forEach(effect => effect.cancel());
-        state.shown = null; state.target = null; state.flashText = null; state.effects = [];
-      });
-      msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
-      liveLog.length = 0;
-      const logStart = Math.max(0, msg.samples.length - MAX_LIVE_LOG_LINES + 1);
-      for (let i = logStart; i < msg.samples.length; i++) {
-        appendSampleLog(msg.samples[i], msg.samples[i - 1]);
-      }
-      appendLiveLog(`HISTORY  ${msg.samples.length} samples loaded`);
-      const last = samples[samples.length - 1];
-      logSignalLive = !!last;
-      if (last) {
-        simulated = last.source === 'simulator';
-        lastSampleAt = Number.isFinite(last.ts) ? Math.min(Date.now(), last.ts) : Date.now();
-      }
-      renderStats();
-      refreshSignalStatus();
-      chartDirty = true;
-    } else if (msg.type === 'hr') {
-      addSample(msg);
-    } else if (msg.type === 'location') {
-      if (msg.state === 'off') hideLocation();
-      else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon) &&
-               (Date.now() - (msg.ts || 0) < 60000 || (lastSampleAt && Date.now() - lastSampleAt < 30000))) showLocation(msg);
-    } else if (msg.type === 'env') {
-      if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
-    } else if (msg.type === 'video-filter') {
-      concertEnabled = msg.enabled === true;
-      concertFilter.update(videoLive && concertEnabled);
-    } else if (msg.type === 'video') {
-      handleVideoState(msg);
-    } else if (msg.type === 'webrtc') {
-      handleWebrtc(msg);
-    }
+    receiveMessage(msg);
   };
   ws.onclose = () => {
     appendLiveLog('SOCKET  Disconnected; reconnecting');
@@ -1597,11 +1572,53 @@ function connect() {
   };
   ws.onerror = () => ws.close();
 }
-connect();
+
+function receiveMessage(msg) {
+  if (msg.type === 'history') {
+    samples = []; engine.reset(); sessionMaxBpm = 0;
+    document.querySelectorAll('.zrow').forEach((row) => row.classList.remove('active'));
+    shownBpm = null; viewEnd = null; lastSampleAt = 0; probePhase = 0;
+    Object.values(metricAnimation).forEach(state => {
+      state.effects.forEach(effect => effect.cancel());
+      state.shown = null; state.target = null; state.flashText = null; state.effects = [];
+    });
+    msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
+    liveLog.length = 0;
+    const logStart = Math.max(0, msg.samples.length - MAX_LIVE_LOG_LINES + 1);
+    for (let i = logStart; i < msg.samples.length; i++) {
+      appendSampleLog(msg.samples[i], msg.samples[i - 1]);
+    }
+    appendLiveLog(`HISTORY  ${msg.samples.length} samples loaded`);
+    const last = samples[samples.length - 1];
+    logSignalLive = !!last;
+    if (last) {
+      simulated = last.source === 'simulator';
+      lastSampleAt = Number.isFinite(last.ts) ? Math.min(Date.now(), last.ts) : Date.now();
+    }
+    renderStats();
+    refreshSignalStatus();
+    chartDirty = true;
+  } else if (msg.type === 'hr') {
+    addSample(msg);
+  } else if (msg.type === 'location') {
+    if (msg.state === 'off') hideLocation();
+    else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon) &&
+             (Date.now() - (msg.ts || 0) < 60000 || (lastSampleAt && Date.now() - lastSampleAt < 30000))) showLocation(msg);
+  } else if (msg.type === 'env') {
+    if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
+  } else if (msg.type === 'video-filter') {
+    concertEnabled = msg.enabled === true;
+    concertFilter.update(videoLive && concertEnabled);
+  } else if (msg.type === 'video') {
+    handleVideoState(msg);
+  } else if (msg.type === 'webrtc') {
+    handleWebrtc(msg);
+  }
+}
 
 // Preserve source and freshness information without a LIVE badge.
 function refreshSignalStatus() {
-  const fresh = !!lastSampleAt && Date.now() - lastSampleAt < 6000;
+  const fresh = hasFreshSample();
   if (!fresh && logSignalLive) {
     appendLiveLog('SIGNAL  No recent heart rate samples');
     logSignalLive = false;
@@ -1610,13 +1627,32 @@ function refreshSignalStatus() {
   const status = $('sourceStatus');
   status.hidden = fresh && !simulated;
   status.classList.toggle('sim', fresh && simulated);
-  status.textContent = fresh && simulated ? 'SIMULATED' : 'No signal';
+  status.textContent = previewPaused ? 'Paused' : fresh && simulated ? 'SIMULATED' : 'No signal';
 }
-refreshSignalStatus();
-setInterval(() => {
+
+function hasFreshSample() {
+  return !!lastSampleAt && (previewPaused || Date.now() - lastSampleAt < 6000);
+}
+
+function setPreviewPaused(paused) {
+  previewPaused = paused;
+  $('liveStage').classList.toggle('is-paused', paused);
+  orbitMap.setPaused(paused);
   refreshSignalStatus();
-  refreshEnvironment();
-}, 1000);
+}
+
+refreshSignalStatus();
+if (isPreview) {
+  document.title = 'WristWave live preview';
+  $('map').setAttribute('aria-label', 'Orbiting map centered on an example location');
+  import('./live-preview.js').then(({ startPreview }) => startPreview(receiveMessage, setPreviewPaused));
+} else {
+  connect();
+  setInterval(() => {
+    refreshSignalStatus();
+    refreshEnvironment();
+  }, 1000);
+}
 </script>
 </body>
 </html>

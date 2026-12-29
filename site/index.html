@@ -17,7 +17,7 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="#top">
-        <span id="brandHeart" class="brand-heart" aria-hidden="true">♥</span>
+        <span class="brand-heart" aria-hidden="true">♥</span>
         <span>WristWave</span>
         <span class="brand-sub">· GT 6 Pro</span>
       </a>
@@ -80,8 +80,7 @@
              loading="lazy" decoding="async">
         <figcaption class="shot-caption">
           The real dashboard: heart rate and its live history chart take the whole screen,
-          colored by zone, with computed metrics in a compact strip below. The interactive
-          preview under this screenshot runs the same visual language with simulated data.
+          colored by zone, with computed metrics in a compact strip below.
         </figcaption>
       </figure>
 
@@ -108,55 +107,26 @@
         </figcaption>
       </figure>
 
-      <!-- Simulated Dashboard Preview -->
-      <div class="panel preview-panel reveal" style="animation-delay: 0.08s">
-        <div class="preview-bar">
+      <section id="interactive-preview" class="panel preview-panel reveal" aria-labelledby="preview-title">
+        <div class="preview-content">
           <span class="badge sim">INTERACTIVE PREVIEW</span>
-          <span class="preview-label">Simulated session matching <code>public/dashboard.html</code></span>
-          <span class="spacer"></span>
-          <div id="zoneControls" class="zone-controls" aria-label="Select simulated heart rate zone"></div>
-          <button id="demoToggle" class="toggle-btn" type="button">⏸ Pause</button>
-        </div>
-
-        <div class="chart-wrap">
-          <canvas id="demoChart" aria-label="Simulated real-time heart rate chart"></canvas>
-          <div class="bpm-overlay">
-            <div class="bpm-row">
-              <div id="demoHeart" class="heart" aria-hidden="true">♥</div>
-              <div id="demoBpm" class="bpm">--</div>
-              <div class="bpm-unit">BPM</div>
+          <h2 id="preview-title" class="section-title">Try the vertical live view</h2>
+          <p class="section-desc">Pick an intensity to see how the live view responds. Heart rate, location, and temperature are simulated.</p>
+          <fieldset id="preview-controls" class="preview-controls" disabled>
+            <legend>Simulated intensity</legend>
+            <div class="zone-controls">
+              <button type="button" class="zone-btn" data-zone="auto" aria-pressed="true">Auto</button>
+              <button type="button" class="zone-btn" data-zone="0" aria-label="Z1 Easy" aria-pressed="false">Z1</button>
+              <button type="button" class="zone-btn" data-zone="1" aria-label="Z2 Base" aria-pressed="false">Z2</button>
+              <button type="button" class="zone-btn" data-zone="2" aria-label="Z3 Aerobic" aria-pressed="false">Z3</button>
+              <button type="button" class="zone-btn" data-zone="3" aria-label="Z4 Threshold" aria-pressed="false">Z4</button>
+              <button type="button" class="zone-btn" data-zone="4" aria-label="Z5 Maximum" aria-pressed="false">Z5</button>
             </div>
-            <div class="bpm-meta">
-              <div id="demoZone" class="zone-pill">Z3 · Aerobic</div>
-              <div id="demoTrend" class="trend"></div>
-              <div id="demoElapsed" class="elapsed">session 07:00</div>
-            </div>
-          </div>
-
-          <div class="gauge-wrap" aria-hidden="true">
-            <svg viewBox="0 0 140 140">
-              <circle class="gauge-track" cx="70" cy="70" r="58"></circle>
-              <circle id="demoGaugeArc" class="gauge-arc" cx="70" cy="70" r="58"></circle>
-            </svg>
-            <div class="gauge-center">
-              <div id="demoGaugePct" class="gauge-pct">—</div>
-              <div class="gauge-label">% MAX HR</div>
-            </div>
-          </div>
-          <div class="chart-caption">Live history · rolling 10 min · tap Z1–Z5 to shift intensity</div>
+            <button id="preview-toggle" class="toggle-btn" type="button">Pause</button>
+          </fieldset>
         </div>
-
-        <div class="spark-strip">
-          <span class="spark-label">FULL SESSION</span>
-          <canvas id="demoSpark" aria-label="Full session sparkline"></canvas>
-        </div>
-      </div>
-
-      <div id="demoCards" class="preview-cards reveal" style="animation-delay: 0.14s"></div>
-
-      <div class="panel zones-panel reveal" style="animation-delay: 0.18s">
-        <div id="demoZones" class="zones-grid"></div>
-      </div>
+        <iframe id="preview-frame" class="preview-frame" title="Simulated WristWave vertical live view" loading="lazy"></iframe>
+      </section>
     </section>
 
     <!-- Phase 0 Hardware Validation -->

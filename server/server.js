@@ -47,6 +47,7 @@ const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
 const QRCode = require('qrcode');
 const { connectionDetails } = require('./connection');
+const { createInstagramServer, isLocalInstagramRequest } = require('./instagram-stream');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -207,7 +208,18 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ noServer: true });
+const instagram = createInstagramServer();
+
+server.on('upgrade', (request, socket, head) => {
+  const instagramRequest = request.url.split('?')[0] === '/instagram-stream';
+  if (instagramRequest && !isLocalInstagramRequest(request)) {
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    return;
+  }
+  const target = instagramRequest ? instagram : wss;
+  target.handleUpgrade(request, socket, head, (client) => target.emit('connection', client, request));
+});
 
 function broadcast(obj, except) {
   const msg = JSON.stringify(obj);

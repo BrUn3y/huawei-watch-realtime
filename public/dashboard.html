@@ -214,6 +214,15 @@
     margin-top: 16px; width: 100%; padding: 10px; border-radius: 10px; cursor: pointer;
     background: var(--zone-color); color: #000; border: none; font-weight: 800; font-size: .95rem;
   }
+  .instagram-dialog { margin: auto; color: var(--text); }
+  .instagram-dialog::backdrop { background: #000b; }
+  .instagram-dialog .settings { grid-template-columns: 1fr; margin: 16px 0; }
+  .instagram-dialog p { color: var(--muted); font-size: .85rem; line-height: 1.5; }
+  .instagram-dialog a { color: var(--z2); }
+  .instagram-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .instagram-actions .settings-close { margin: 0; width: auto; }
+  .instagram-actions .settings-close:disabled { opacity: .55; cursor: default; }
+  #instagramBtn[data-active] { color: var(--zone-color); border-color: var(--zone-color); }
   /* Log de sesión: cajón lateral con eventos y descarga CSV/JSON */
   .log-drawer {
     position: fixed; top: 0; right: 0; bottom: 0; z-index: 30;
@@ -364,6 +373,7 @@
   <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
   <span class="spacer"></span>
   <button id="videoFilterBtn" class="settings-btn" type="button" aria-pressed="false" disabled>Silueta</button>
+  <button id="instagramBtn" class="settings-btn" type="button" aria-haspopup="dialog" hidden>Instagram</button>
   <button id="logBtn" class="settings-btn" type="button" aria-expanded="false">☰ Log</button>
   <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
@@ -509,7 +519,29 @@
   </div>
 </div>
 
+<dialog id="instagramDialog" class="settings-card instagram-dialog" aria-labelledby="instagramTitle">
+  <form id="instagramForm">
+    <h2 id="instagramTitle">Transmitir a Instagram</h2>
+    <p>Abre la <a href="/live" target="_blank" rel="noopener">vista en vivo</a>. Al compartir, elige la pestaña <strong>Heart Rate</strong>.</p>
+    <div class="settings">
+      <label>URL de Live Producer
+        <input id="instagramUrl" type="url" required maxlength="2048" spellcheck="false" placeholder="rtmps://…">
+      </label>
+      <label>Clave de transmisión
+        <input id="instagramKey" type="password" required maxlength="4096" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <p id="instagramStatus" role="status"></p>
+    <div class="instagram-actions">
+      <button id="instagramStart" class="settings-close" type="submit">Compartir pestaña y enviar</button>
+      <button id="instagramStop" class="settings-btn" type="button" hidden>Detener envío</button>
+      <button id="instagramClose" class="settings-btn" type="button">Cerrar</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="./live-video-filter.js"></script>
+<script src="./instagram-stream.js"></script>
 <script>
 'use strict';
 

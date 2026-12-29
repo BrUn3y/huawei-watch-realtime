@@ -151,6 +151,13 @@ the video fills the panel and follows the person within the crop. The setting
 applies to the dashboard and `/live` viewers connected to the same server. Each browser renders the
 effect locally with the [MediaPipe Selfie Segmenter](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite).
 
+The **Instagram** button on the local dashboard sends `/live` to Instagram
+Live Producer. Run the server with FFmpeg (`libx264`) on your `PATH` and
+open `http://localhost:8080/` in a regular Chrome or Edge window. Open the
+live view, paste the session URL and key from Instagram, then select the
+**Heart Rate** tab when prompted. The encoder sends 720×1280 video at 30 fps
+with silent audio. Start and end the broadcast in Live Producer.
+
 Honest limits: signaling uses a public STUN server but **no TURN**, so
 video works on the same network and most home connections, but can fail
 behind strict NAT/CGNAT (typical mobile data). Each extra viewer costs the
@@ -183,6 +190,19 @@ Node host with HTTPS (Render, Railway, a VPS…; it listens on
 — or use the Android app — and open the dashboard wherever you want to see
 it. A public server is not deployed yet; `Dockerfile` and `render.yaml` are
 ready for a one-click Render deploy.
+
+### Preview the project site locally
+
+The project site's Interactive Preview uses the same `/live` view with a
+simulated session. Build the static site from the repository root and serve it
+with Python 3.
+
+```bash
+sh tools/build-site.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build/site
+```
+
+Open <http://127.0.0.1:8000/#interactive-preview>.
 
 ### Computed metrics
 

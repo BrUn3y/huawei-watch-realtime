@@ -80,8 +80,9 @@
   }
 
   class OrbitMap {
-    constructor(container, onState = () => {}) {
+    constructor(container, onState = () => {}, name = 'Bruney') {
       this.container = container; this.onState = onState;
+      this.name = name; this.paused = false;
       this.map = null; this.marker = null; this.surface = null; this.callout = null;
       this.target = null; this.center = null; this.active = false;
       this.bearing = 0; this.frame = null; this.lastFrame = 0;
@@ -118,8 +119,9 @@
       credits.innerHTML = '<summary aria-label="Map credits" title="Map credits">i</summary><span class="orbit-map-credit-text"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a> · <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">© CARTO</a></span>';
       this.callout = document.createElement('div');
       this.callout.className = 'orbit-map-callout';
-      this.callout.setAttribute('aria-label', 'Bruney location');
-      this.callout.innerHTML = '<svg viewBox="0 0 120 40" aria-hidden="true"><path d="M0 40 L22 12 H118"/></svg><span class="orbit-map-callout-name">Bruney</span>';
+      this.callout.setAttribute('aria-label', `${this.name} location`);
+      this.callout.innerHTML = '<svg viewBox="0 0 120 40" aria-hidden="true"><path d="M0 40 L22 12 H118"/></svg><span class="orbit-map-callout-name"></span>';
+      this.callout.querySelector('.orbit-map-callout-name').textContent = this.name;
       this.container.replaceChildren(this.surface, this.callout, credits);
       this.positionCallout();
     }
@@ -168,7 +170,7 @@
     }
 
     start() {
-      if (this.frame != null || !this.active || !this.map || !this.target || document.hidden) return;
+      if (this.frame != null || this.paused || !this.active || !this.map || !this.target || document.hidden) return;
       this.lastFrame = 0;
       const step = now => {
         this.frame = null;
@@ -229,6 +231,11 @@
     pause() {
       if (this.frame != null) cancelAnimationFrame(this.frame);
       this.frame = null;
+    }
+
+    setPaused(paused) {
+      this.paused = paused;
+      if (paused) this.pause(); else this.start();
     }
 
     clear() {
