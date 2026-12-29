@@ -27,16 +27,20 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <!-- Servicio en primer plano (pantalla apagada, celular en la bolsa).
-         El tipo location solo se usa mientras «Compartir ubicación» está
-         activo y con permiso concedido. -->
+         Los tipos location/camera solo se usan mientras «Compartir
+         ubicación» / «Transmitir video» están activos y con su permiso
+         concedido. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Notificación persistente del servicio en Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Cámara: solo para escanear el QR con la URL del servidor que
-         muestra el dashboard. No se graba ni se sube ninguna imagen. -->
+    <!-- Cámara: escanear el QR con la URL del servidor y, solo si Bruney
+         activa «Transmitir video» (apagado por defecto, permiso en runtime
+         al encenderlo), el video en vivo WebRTC sin audio. La vista previa
+         de encuadre es local: no se sube nada hasta encender el video. -->
     <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Opcional: pedir salir de la optimización de batería para que el
@@ -84,7 +88,7 @@
         <service
             android:name=".BridgeService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|location" />
+            android:foregroundServiceType="connectedDevice|location|camera" />
     </application>
 
 </manifest>

@@ -11,8 +11,8 @@ android {
         applicationId = "com.brun3y.hrbridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2"
     }
 
     buildTypes {
@@ -47,4 +47,12 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Escáner QR para configurar la URL del servidor desde el dashboard.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Video en vivo WebRTC (solo video, sin audio). OJO: el artefacto
+    // clásico org.webrtc:google-webrtc ya NO existe en Maven Central (vivía
+    // en Bintray/JCenter, apagado en 2021; verificado 2026-12-29 contra
+    // repo1.maven.org: 404), así que con google()+mavenCentral() no
+    // resolvería y el build de GitHub Actions fallaría. Se usa el fork
+    // mantenido de Stream en Maven Central, que conserva el paquete
+    // org.webrtc.* y la misma API (PeerConnection, Camera2Capturer…).
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
 }

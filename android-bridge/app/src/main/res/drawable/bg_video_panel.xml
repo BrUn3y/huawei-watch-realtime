@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel de video de la vista previa Live: fondo negro y borde neón,
+     como el panel de video/mapa de /live. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/bg" />
+    <stroke
+        android:width="2dp"
+        android:color="@color/accent" />
+    <corners android:radius="16dp" />
+</shape>

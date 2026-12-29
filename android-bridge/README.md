@@ -1,146 +1,207 @@
-# Puente Android — FC del GT 6 Pro con la pantalla apagada
+# Android bridge — GT 6 Pro heart rate with the screen off
 
-App Android mínima que reemplaza al puente de Chrome
-([`../public/bridge.html`](../public/bridge.html)): lee la frecuencia
-cardíaca del Huawei Watch GT 6 Pro por Bluetooth LE estándar y la sube por
-WebSocket al servidor del repo, **con la pantalla apagada y el celular en la
-bolsa** mientras entrenas.
+Minimal Android app that replaces the Chrome bridge
+([`../public/bridge.html`](../public/bridge.html)): it reads the heart rate
+of the Huawei Watch GT 6 Pro over standard Bluetooth LE and uploads it over
+WebSocket to this repo's server, **with the screen off and the phone in your
+pocket** while you train. Optionally it can also share your location and
+stream live video from the phone camera (both off by default, see below).
 
-Validado en hardware real el 24 dic 2026: al activar en el reloj
-*Transmisiones de datos de frecuencia cardíaca*, el GT 6 Pro se anuncia como
-`HUAWEI WATCH HR-C1C` y expone el servicio Heart Rate (`0x180D`) con
-notificaciones en `0x2A37`. Esta app escanea filtrando por `0x180D`, prefiere
-el nombre `HUAWEI WATCH HR…`, se suscribe a `0x2A37` y publica cada muestra
-con el mismo protocolo del resto del proyecto:
+Validated on real hardware on 24 Dec 2026: when *Heart rate data broadcasts*
+is enabled on the watch, the GT 6 Pro advertises itself as
+`HUAWEI WATCH HR-C1C` and exposes the Heart Rate service (`0x180D`) with
+notifications on `0x2A37`. This app scans filtering by `0x180D`, prefers the
+name `HUAWEI WATCH HR…`, subscribes to `0x2A37` and publishes every sample
+with the same protocol as the rest of the project:
 
 ```json
 {"type":"hr","bpm":64,"ts":1766000000000,"source":"watch"}
 ```
 
-(si el reloj emitiera intervalos RR, van como `"rr":[ms,...]`; el GT 6 Pro
-validado no los emite).
+(if the watch emitted RR intervals they would go as `"rr":[ms,...]`; the
+validated GT 6 Pro does not emit them).
 
-## Cómo obtener el APK (sin Android Studio)
+## Getting the APK (no Android Studio)
 
-Cada push que toca `android-bridge/` compila el APK debug en GitHub Actions
-([`.github/workflows/build-apk.yml`](../.github/workflows/build-apk.yml)):
+Every push that touches `android-bridge/` builds the debug APK in GitHub
+Actions ([`.github/workflows/build-apk.yml`](../.github/workflows/build-apk.yml)):
 
-1. En GitHub, pestaña **Actions** → corrida **Build APK (puente Android)**.
-2. Al final de la corrida, descarga el artifact **`hr-bridge-debug-apk`**
-   (es un zip con `app-debug.apk` adentro).
-3. Pasa el APK al celular e instálalo. Android pedirá permitir la
-   instalación desde esa fuente (es un APK debug sin firmar para tienda;
-   normal en un proyecto personal).
+1. On GitHub, **Actions** tab → **Build APK (puente Android)** run.
+2. At the end of the run, download the **`hr-bridge-debug-apk`** artifact
+   (a zip with `app-debug.apk` inside).
+3. Copy the APK to the phone and install it. Android will ask you to allow
+   installing from that source (it is a debug APK, not store-signed; normal
+   for a personal project).
 
-## Cómo compilar en local
+## Building locally
 
-Requiere JDK 17 y Android SDK (platform 34, build-tools 34.0.0).
+Requires JDK 17 and the Android SDK (platform 34, build-tools 34.0.0).
 
-- **Android Studio:** abre la carpeta `android-bridge/` y corre la app. Si
-  Studio pide generar el wrapper de Gradle, acepta (el repo trae
-  `gradle/wrapper/gradle-wrapper.properties` fijando Gradle 8.7, pero no el
-  `gradle-wrapper.jar` binario).
-- **Terminal:** con Gradle 8.7 instalado,
-  `cd android-bridge && gradle assembleDebug` deja el APK en
+- **Android Studio:** open the `android-bridge/` folder and run the app. If
+  Studio asks to generate the Gradle wrapper, accept (the repo ships
+  `gradle/wrapper/gradle-wrapper.properties` pinning Gradle 8.7, but not the
+  binary `gradle-wrapper.jar`).
+- **Terminal:** with Gradle 8.7 installed,
+  `cd android-bridge && gradle assembleDebug` leaves the APK at
   `app/build/outputs/apk/debug/app-debug.apk`.
 
-Versiones fijadas y compatibles: Gradle 8.7, AGP 8.5.2, Kotlin 2.0.20,
-compile/target SDK 34, minSdk 26. Única dependencia externa: OkHttp
-(WebSocket), más AndroidX core/appcompat mínimos. UI con Views/XML, sin
-Compose.
+Pinned, mutually compatible versions: Gradle 8.7, AGP 8.5.2, Kotlin 2.0.20,
+compile/target SDK 34, minSdk 26. External dependencies: OkHttp (WebSocket),
+ZXing (QR scanner), WebRTC (live video, see below) and minimal AndroidX
+core/appcompat. UI with Views/XML, no Compose.
 
-## Cómo usarla
+> **WebRTC dependency note:** the classic `org.webrtc:google-webrtc`
+> artifact no longer exists on Maven Central (it lived on Bintray/JCenter,
+> shut down in 2021), so it cannot resolve with `google()` + `mavenCentral()`.
+> The app uses `io.getstream:stream-webrtc-android:1.3.10` from Maven
+> Central instead: a maintained fork that keeps the `org.webrtc.*` package
+> and the same API (`PeerConnection`, `Camera2Capturer`, …).
 
-1. Despliega el servidor del repo ([`../server/`](../server/)) en un host con
-   HTTPS (Render, Railway, VPS…) o córrelo en tu red local para probar.
-2. En el reloj activa **Transmisiones de datos de frecuencia cardíaca** y
-   deja esa pantalla activa (o inicia el ejercicio desde ahí).
-3. En la app escribe la URL del servidor y pulsa **Iniciar** (o pulsa
-   **Escanear QR** y apunta al código QR que muestra el dashboard: la URL
-   se rellena y se guarda sola, sin teclear la IP):
-   - En internet: `wss://tu-servidor` (también acepta `https://…` o solo el
-     host, y lo convierte).
-   - En tu red local: `ws://192.168.1.10:8080` (el tráfico sin cifrar está
-     permitido solo para este caso; en internet usa siempre `wss://`).
-4. La app busca el reloj, se conecta y empieza a transmitir. Bloquea el
-   celular: el servicio en primer plano sigue trabajando y la notificación
-   persistente muestra tu BPM y el estado.
-5. El dashboard (`/` del servidor) se ve desde cualquier pantalla.
+## How to use it
 
-La URL queda guardada. Si el reloj se aleja o el servidor se cae, ambos lados
-reconectan solos con espera creciente (1 s → 30 s). El contador de la UI dice
-cuántas muestras se han enviado en la sesión.
+1. Deploy the repo server ([`../server/`](../server/)) on an HTTPS host
+   (Render, Railway, a VPS…) or run it on your local network to test.
+2. On the watch, enable **Heart rate data broadcasts** and leave that screen
+   active (or start the workout from there).
+3. In the app, type the server URL and tap **Iniciar** (Start) — or tap
+   **Escanear QR** and point at the QR code the dashboard shows: the URL is
+   filled in and saved for you, no typing the IP by hand:
+   - On the internet: `wss://your-server` (`https://…` or just the host are
+     also accepted and converted).
+   - On your local network: `ws://192.168.1.10:8080` (cleartext traffic is
+     allowed only for this case; on the internet always use `wss://`).
+4. The app finds the watch, connects and starts streaming. Lock the phone:
+   the foreground service keeps working and the persistent notification
+   shows your BPM and status.
+5. The dashboard (server `/`) can be viewed from any screen.
 
-La pantalla sigue el estilo del dashboard web: fondo negro, BPM gigante
-que late con el color de la zona, gráfica neón en vivo de los últimos
-10 minutos y tarjetas oscuras. **Al girar el celular a horizontal** se ve
-como el dashboard: gráfica protagonista a pantalla completa, BPM gigante
-encimado arriba a la izquierda, gauge circular de %FCmáx arriba a la
-derecha, tendencia vs hace 60 s y las métricas en una franja compacta
-abajo (URL, QR e Iniciar/Detener quedan en una fila discreta; los ajustes
-personales y las barras de zona se editan en vertical). Girar no reinicia
-la sesión: el servicio sigue corriendo y la gráfica conserva su historial. Muestra las **métricas de la sesión** calculadas del
-stream de BPM (duración, % FCmáx y % reserva, zona y tiempo por zona,
-promedio/mín/máx, TRIMP Edwards y Banister, calorías Keytel y kcal/min,
-deriva cardíaca, recuperación a 60 s y FC reposo de sesión), idénticas a
-las del dashboard. Abajo están los **ajustes personales** (edad, peso,
-sexo, FC reposo y máxima; defaults 35 años, 75 kg, hombre, 60 y 190 bpm)
-que alimentan calorías, TRIMP y % de reserva: quedan guardados, y si
-editas algo con el puente corriendo, las métricas se recalculan al
-momento. Fórmulas y límites en el
-[README raíz](../README.md#métricas-calculadas).
+The URL is saved. If the watch moves away or the server goes down, both
+sides reconnect on their own with growing backoff (1 s → 30 s). The UI
+counter says how many samples have been sent in the session.
 
-## Permisos y por qué
+The screen follows the web dashboard style: black background, giant BPM
+beating in the zone color, live neon chart of the last 10 minutes and dark
+cards, organized in sections: **Conexión** (URL, QR, start/stop),
+**Transmisión** (location and video toggles), session metrics and
+**Ajustes personales** (personal settings, collapsed by default).
+**Rotating the phone to landscape** looks like the dashboard: full-screen
+chart as the protagonist, giant BPM overlaid top-left, circular %HRmax gauge
+top-right, trend vs 60 s ago and the metrics in a compact strip at the
+bottom (URL, QR, location/video switches and start/stop stay in a discreet
+row; personal settings and zone bars are edited in portrait). Rotating does
+not restart the session: the service keeps running and the chart keeps its
+history. It shows the **session metrics** computed from the BPM stream
+(duration, %HRmax and % reserve, zone and time per zone, average/min/max,
+Edwards and Banister TRIMP, Keytel calories and kcal/min, cardiac drift,
+60 s recovery and session resting HR), identical to the dashboard's. The
+**personal settings** (age, weight, sex, resting and max HR; defaults
+35 years, 75 kg, male, 60 and 190 bpm) feed calories, TRIMP and % reserve:
+they are saved, and if you edit something while the bridge is running the
+metrics are recomputed immediately. Formulas and limits are in the
+[root README](../README.md#métricas-calculadas).
 
-| Permiso | Para qué |
+## Permissions and why
+
+| Permission | What for |
 |---|---|
-| `BLUETOOTH_SCAN` (Android 12+, con `neverForLocation`) | Encontrar el reloj por BLE. No se usa para ubicarte. |
-| `BLUETOOTH_CONNECT` (Android 12+) | Conectarse al reloj y leer `0x2A37`. También es el permiso que habilita el servicio en primer plano tipo `connectedDevice`. |
-| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | En Android ≤ 11, escanear BLE exige ubicación. En 12+ solo se pide si activas «Compartir ubicación» (GPS + altitud para el mapa del dashboard/live). |
-| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Seguir corriendo con la pantalla apagada. |
-| `FOREGROUND_SERVICE_LOCATION` | Tipo de servicio adicional solo mientras «Compartir ubicación» está activo con permiso concedido. |
-| `POST_NOTIFICATIONS` (Android 13+) | La notificación persistente con tu BPM/estado. Si lo niegas, el puente igual funciona. |
-| `INTERNET` / `ACCESS_NETWORK_STATE` | El WebSocket al servidor. |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Botón opcional para salir de la optimización de batería (ver limitaciones). |
+| `BLUETOOTH_SCAN` (Android 12+, with `neverForLocation`) | Finding the watch over BLE. Not used to locate you. |
+| `BLUETOOTH_CONNECT` (Android 12+) | Connecting to the watch and reading `0x2A37`. It is also the permission that enables the `connectedDevice` foreground service type. |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | On Android ≤ 11, BLE scanning requires location. On 12+ it is only requested if you enable "Compartir ubicación" (GPS + altitude for the dashboard/live map). |
+| `CAMERA` | Scanning the server-URL QR code, and — only if you enable "Transmitir video" or open the Live preview — the phone camera for live video/framing. Requested at runtime when you turn the toggle on or open the preview; never used otherwise. No microphone permission is ever requested: the video has no audio. |
+| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Keeping running with the screen off. |
+| `FOREGROUND_SERVICE_LOCATION` | Extra service type only while "Compartir ubicación" is on with permission granted. |
+| `FOREGROUND_SERVICE_CAMERA` | Extra service type only while "Transmitir video" is on with camera permission granted, so the video keeps going with the screen off. |
+| `POST_NOTIFICATIONS` (Android 13+) | The persistent notification with your BPM/status. If you deny it, the bridge still works. |
+| `INTERNET` / `ACCESS_NETWORK_STATE` | The WebSocket to the server. |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Optional button to leave battery optimization (see limitations). |
 
-No se usa WakeLock: el servicio en primer plano basta para recibir los
-callbacks BLE y mantener el socket con la pantalla apagada.
+No WakeLock is used: the foreground service is enough to receive BLE
+callbacks and keep the socket alive with the screen off.
 
-## Compartir ubicación y temperatura (opcional)
+## Sharing location and temperature (optional)
 
-El interruptor **Compartir ubicación y temperatura** viene **apagado**.
-Si lo activas (Android pedirá el permiso de ubicación en ese momento; si
-lo niegas, el interruptor vuelve a apagado), la app envía al servidor tu
-GPS con altitud y velocidad cada ~2 s, y la temperatura ambiente del
-sensor del celular **si tiene uno** — la mayoría de celulares no trae
-sensor de temperatura ambiente, y en ese caso la app lo dice en pantalla
-y no envía ninguna temperatura inventada. El dashboard y la vista
-vertical `/live` muestran entonces un mapa (Leaflet + OpenStreetMap) con
-un punto brillante en tu posición, altitud, temperatura, velocidad y
-ritmo. Al apagar el interruptor, la app avisa al servidor y el mapa se
-oculta al instante; también se oculta solo si los datos dejan de llegar
-por 30 s. Puedes encenderlo/apagarlo con el puente corriendo, sin
-reiniciar la sesión. Ojo: el servidor no tiene autenticación, así que
-comparte ubicación solo en un servidor tuyo.
+The **Compartir ubicación y temperatura** switch is **off** by default. If
+you enable it (Android asks for the location permission at that moment; if
+you deny it, the switch turns back off), the app sends the server your GPS
+with altitude and speed every ~2 s, plus the ambient temperature from the
+phone sensor **if it has one** — most phones have no ambient temperature
+sensor, and in that case the app says so on screen and sends no invented
+temperature. The dashboard and the vertical `/live` view then show a map
+(Leaflet + OpenStreetMap) with a bright dot at your position, altitude,
+temperature, speed and pace. Turning the switch off notifies the server and
+the map hides instantly; it also hides on its own if data stops arriving
+for 30 s. You can toggle it while the bridge is running, without restarting
+the session. Note: the server has no authentication, so only share location
+on a server of your own.
 
-## Limitaciones honestas
+## Live video (optional, WebRTC)
 
-- **La transmisión del reloj debe estar activa.** Si sales de esa pantalla o
-  terminas el ejercicio, el reloj deja de anunciar `0x180D` y la app se queda
-  en «Buscando reloj…» hasta que la reactives.
-- **Solo BPM.** Por BLE no salen pace, distancia ni SpO2 (ver
-  [`../research.md`](../research.md)); eso sería la fase Health Kit
-  Extended. Las calorías que muestra la app son una estimación calculada
-  del BPM (Keytel), no un dato del reloj.
-- **El fabricante puede matar el servicio** en sesiones largas (ahorro de
-  batería agresivo, sobre todo en algunos Android chinos). Mitigación: pulsa
-  **Permitir ejecución en segundo plano** en la app y, si tu celular tiene
-  ajuste propio de «inicio automático»/«actividad en segundo plano» para la
-  app, actívalo también.
-- **Sin autenticación**, igual que el resto del MVP: quien tenga la URL del
-  servidor puede ver el dashboard y publicar muestras.
-- **APK debug**: sin firma de release ni Play Store; se instala a mano y
-  Android lo trata como app de origen desconocido.
-- Huawei Health y esta app pueden pelearse la conexión BLE con el reloj
-  mientras transmite; si la app no lo encuentra, cierra Huawei Health o
-  apaga/enciende el Bluetooth del celular.
+The **Transmitir video** switch is **off** by default. The intent is saved,
+but the camera only starts while the bridge is running and the camera
+permission is granted (requested when you flip the switch; if you deny it,
+the switch turns back off). While it is on, the app announces
+`{"type":"video","state":"on","source":"android-bridge"}` over the existing
+WebSocket (and re-announces after every reconnect), and each viewer who
+opens the dashboard or `/live` gets a WebRTC peer connection with the phone
+camera: **video only, no audio**, 720×1280@30 portrait, front camera by
+default (switchable to the rear camera from the Transmisión section or from
+the preview), capped at ~2 Mbps per viewer. Turning the switch off or
+stopping the bridge announces `"state":"off"` before closing, and the video
+panel disappears for viewers. The video keeps going with the screen off or
+the app in the background while the switch is on and the service is alive;
+the persistent notification shows `VIDEO en vivo (n)` with the viewer
+count.
+
+**Vista previa Live** opens a full-screen 9:16 framing preview that mirrors
+the `/live` view: live badge, giant BPM in the zone color, live chart, the
+camera in the neon video panel, and a metrics row — with real session data
+(or `--` with no signal). Privacy decision: if video is off, the preview
+starts **local capture only** — nothing is announced, no viewer can connect,
+and closing the preview turns the camera off. If you are already streaming,
+the preview attaches to the live capture (badge `● EN VIVO`) and closing it
+does not stop the stream. The front-camera preview is mirrored like any
+selfie; what viewers see is not mirrored. Leaving the app or rotating the
+phone closes the preview (a running stream is unaffected).
+
+Video limits, honestly:
+
+- **No TURN server**, only public STUN (`stun.l.google.com:19302`).
+  Viewers behind symmetric NAT/CGNAT (common on mobile data) may fail to
+  connect even though everything else works; on the same Wi-Fi or typical
+  home broadband it usually connects.
+- **Battery, heat and data:** camera + encoder + radio is the most expensive
+  thing the app does. Each viewer is a separate peer connection with its
+  own encoder, so CPU/heat and upload bandwidth scale per viewer
+  (~2 Mbps ≈ 0.9 GB/hour of upload per viewer at the cap). Long streams
+  will drain and warm the phone; plug it in when you can.
+- **Android 14+ foreground-service rules:** a `camera`-type foreground
+  service started while the app is in the background may be denied camera
+  access. Here the switch and the Start button are tapped with the app in
+  the foreground, which is the supported path; after that the stream
+  survives screen-off/background as long as the service lives. If the
+  system kills the service, the video ends with it.
+- **No authentication**, like the rest of the MVP: while the switch is on,
+  anyone who can reach your server can watch the video. Only stream to a
+  server of your own, and turn the switch off when you are done.
+
+## Honest limitations
+
+- **The watch broadcast must stay active.** If you leave that screen or end
+  the workout, the watch stops advertising `0x180D` and the app stays on
+  "Buscando reloj…" until you re-enable it.
+- **BPM only.** Pace, distance and SpO2 do not come out over BLE (see
+  [`../research.md`](../research.md)); that would be the Health Kit Extended
+  phase. The calories the app shows are an estimate computed from BPM
+  (Keytel), not data from the watch.
+- **The manufacturer may kill the service** in long sessions (aggressive
+  battery saving, especially on some Chinese Android phones). Mitigation:
+  tap **Permitir ejecución en segundo plano** in the app (inside the
+  collapsed personal settings) and, if your phone has its own
+  "auto-start"/"background activity" setting for the app, enable that too.
+- **No authentication**, like the rest of the MVP: anyone with the server
+  URL can view the dashboard and publish samples.
+- **Debug APK**: no release signing or Play Store; installed by hand and
+  treated by Android as an unknown-source app.
+- Huawei Health and this app may fight over the BLE connection to the watch
+  while it broadcasts; if the app cannot find it, close Huawei Health or
+  toggle the phone's Bluetooth off/on.
