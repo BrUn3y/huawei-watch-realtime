@@ -18,6 +18,23 @@
  *   Servidor -> dashboards       : location/env relayados tal cual (validados);
  *                                   al cliente nuevo se le manda la última
  *                                   ubicación/entorno conocidos tras el historial
+ *   Puente -> servidor           : {type:"video", state:"on"|"off", ts,
+ *                                   source:"android-bridge"} (cámara del celular)
+ *   Servidor -> dashboards       : video relayado; el último estado conocido
+ *                                   se manda al cliente nuevo tras
+ *                                   history/location/env. Si el puente que
+ *                                   anunció video se desconecta, se emite
+ *                                   video "off" y se limpia el estado.
+ *   Señalización WebRTC (relay DIRIGIDO, nunca broadcast):
+ *     {type:"webrtc", from:"bridge"|"viewer", to:"bridge"|"viewer",
+ *      viewerId:"<id>", kind:"hello"|"offer"|"answer"|"ice"|"bye",
+ *      sdp?:string, candidate?:{candidate:string, sdpMid:string|null,
+ *      sdpMLineIndex:number}}
+ *     El viewer manda "hello" al puente, el puente responde "offer", el
+ *     viewer contesta "answer" y ambos intercambian "ice" (video recvonly).
+ *     to:"bridge" va solo al cliente que anunció video "on"; to:"viewer"
+ *     va solo al cliente cuyo viewerId (registrado en su "hello") coincide.
+ *     El media WebRTC va peer-to-peer: el servidor solo señaliza.
  *
  * Sin base de datos: el buffer vive en memoria (últimas MAX_SAMPLES muestras).
  * Despliegue: cualquier host Node; escucha en process.env.PORT || 8080.
@@ -29,7 +46,6 @@ const os = require('os');
 const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
 const QRCode = require('qrcode');
-const { connectionDetails } = require('./connection');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -51,6 +67,13 @@ let lastSample = null;
 /** Última ubicación/entorno conocidos (para dashboards que llegan tarde). */
 let lastLocation = null;
 let lastEnv = null;
+/**
+ * Último estado de video anunciado por el puente ({type:"video",...}) o
+ * null si nunca se anunció. Se manda a cada cliente nuevo para que un
+ * viewer tardío sepa si la cámara está encendida (y un viewer que se
+ * reconecta se entere si se apagó mientras estaba fuera).
+ */
+let lastVideoState = null;
 
 /**
  * IP LAN principal de esta máquina (para que el celular alcance el servidor
@@ -92,23 +115,8 @@ function wsUrlFor(req) {
   return lanIp ? `ws://${lanIp}:${PORT}` : null;
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
-
-  if (url.pathname === '/api/connection') {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    try {
-      // El navegador aporta su origen para conservar HTTPS detrás de un proxy.
-      const origin = url.searchParams.get('origin');
-      if (!origin || origin.length > 2048) throw new Error('Origen inválido');
-      res.end(JSON.stringify(await connectionDetails(origin)));
-    } catch {
-      res.writeHead(400);
-      res.end(JSON.stringify({ error: 'No se pudo generar la dirección del servidor.' }));
-    }
-    return;
-  }
 
   if (url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -120,6 +128,8 @@ const server = http.createServer(async (req, res) => {
       // Solo marcas de tiempo: las coordenadas no se exponen en /health.
       lastLocationTs: lastLocation ? lastLocation.ts : null,
       lastEnvTs: lastEnv ? lastEnv.ts : null,
+      // Solo el booleano: sin viewerIds ni datos de señalización.
+      videoOn: !!(lastVideoState && lastVideoState.state === 'on'),
       uptimeSec: Math.round(process.uptime()),
       lanIp: detectLanIp(),
       wsUrl: wsUrlFor(req),
@@ -178,6 +188,81 @@ function broadcast(obj, except) {
   }
 }
 
+/** Cliente puente que anunció video "on" (destino de to:"bridge"), o null. */
+function findVideoBridge(except) {
+  for (const client of wss.clients) {
+    if (client !== except && client.isVideoBridge &&
+        client.readyState === WebSocket.OPEN) {
+      return client;
+    }
+  }
+  return null;
+}
+
+/**
+ * Viewer registrado con ese viewerId (destino de to:"viewer"), o null.
+ * Si hubiera dos sockets con el mismo id (reconexión con el viejo aún
+ * abierto), gana el más reciente.
+ */
+function findViewer(viewerId, except) {
+  let found = null;
+  for (const client of wss.clients) {
+    if (client !== except && client.viewerId === viewerId &&
+        client.readyState === WebSocket.OPEN) {
+      found = client;
+    }
+  }
+  return found;
+}
+
+const WEBRTC_KINDS = new Set(['hello', 'offer', 'answer', 'ice', 'bye']);
+
+/**
+ * Valida y reconstruye un mensaje de señalización WebRTC con solo los
+ * campos del protocolo; devuelve null si no cumple. Direcciones válidas:
+ * hello/answer viewer->bridge, offer bridge->viewer, ice/bye en ambos
+ * sentidos.
+ */
+function sanitizeWebrtc(msg) {
+  if (!WEBRTC_KINDS.has(msg.kind)) return null;
+  if (typeof msg.viewerId !== 'string' || !msg.viewerId ||
+      msg.viewerId.length > 64) return null;
+  const fromViewer = msg.from === 'viewer' && msg.to === 'bridge';
+  const fromBridge = msg.from === 'bridge' && msg.to === 'viewer';
+  if (!fromViewer && !fromBridge) return null;
+  if ((msg.kind === 'hello' || msg.kind === 'answer') && !fromViewer) return null;
+  if (msg.kind === 'offer' && !fromBridge) return null;
+
+  const clean = {
+    type: 'webrtc',
+    from: msg.from,
+    to: msg.to,
+    viewerId: msg.viewerId,
+    kind: msg.kind,
+  };
+  if (msg.kind === 'offer' || msg.kind === 'answer') {
+    if (typeof msg.sdp !== 'string' || !msg.sdp ||
+        msg.sdp.length > 65536) return null;
+    clean.sdp = msg.sdp;
+  }
+  if (msg.kind === 'ice') {
+    const c = msg.candidate;
+    if (!c || typeof c !== 'object' ||
+        typeof c.candidate !== 'string' || c.candidate.length > 1024) {
+      return null;
+    }
+    if (c.sdpMid != null &&
+        (typeof c.sdpMid !== 'string' || c.sdpMid.length > 64)) return null;
+    clean.candidate = {
+      candidate: c.candidate,
+      sdpMid: c.sdpMid != null ? c.sdpMid : null,
+      sdpMLineIndex: Number.isFinite(c.sdpMLineIndex)
+        ? Math.max(0, Math.trunc(c.sdpMLineIndex)) : 0,
+    };
+  }
+  return clean;
+}
+
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -187,11 +272,54 @@ wss.on('connection', (ws) => {
   // Última ubicación/entorno conocidos: el cliente decide si están frescos.
   if (lastLocation) ws.send(JSON.stringify(lastLocation));
   if (lastEnv) ws.send(JSON.stringify(lastEnv));
+  // Último estado de video: un viewer tardío (o que se reconecta) sabe
+  // así si la cámara sigue encendida y puede mandar su "hello".
+  if (lastVideoState) ws.send(JSON.stringify(lastVideoState));
 
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (!msg) return;
+
+    if (msg.type === 'video') {
+      if (msg.state !== 'on' && msg.state !== 'off') return;
+      const video = {
+        type: 'video',
+        state: msg.state,
+        ts: Number.isFinite(msg.ts) ? msg.ts : Date.now(),
+        source: typeof msg.source === 'string'
+          ? msg.source.slice(0, 32) : 'android-bridge',
+      };
+      if (msg.state === 'on') {
+        // Este cliente es el puente de video: destino de la señalización
+        // to:"bridge". Si había otro puente marcado, deja de serlo.
+        for (const client of wss.clients) {
+          if (client !== ws) client.isVideoBridge = false;
+        }
+        ws.isVideoBridge = true;
+      } else {
+        // Un "off" solo apaga el video si viene del puente actual (o si
+        // no hay puente activo): un viewer no puede matar el stream.
+        if (!ws.isVideoBridge && findVideoBridge(ws)) return;
+        ws.isVideoBridge = false;
+      }
+      lastVideoState = video;
+      broadcast(video, ws);
+      return;
+    }
+
+    if (msg.type === 'webrtc') {
+      const clean = sanitizeWebrtc(msg);
+      if (!clean) return;
+      // El "hello" del viewer registra su viewerId en este socket: así
+      // la señalización to:"viewer" encuentra a su único destinatario.
+      if (clean.kind === 'hello') ws.viewerId = clean.viewerId;
+      const target = clean.to === 'bridge'
+        ? findVideoBridge(ws)
+        : findViewer(clean.viewerId, ws);
+      if (target) target.send(JSON.stringify(clean));
+      return;
+    }
 
     if (msg.type === 'location') {
       if (msg.state === 'off') {
@@ -256,6 +384,32 @@ wss.on('connection', (ws) => {
     lastSample = sample;
 
     broadcast(sample, ws);
+  });
+
+  ws.on('close', () => {
+    if (ws.isVideoBridge) {
+      // El puente de video se fue (app cerrada, red caída): avisar a los
+      // viewers para que cierren su RTCPeerConnection y vuelvan al mapa.
+      ws.isVideoBridge = false;
+      if (lastVideoState && lastVideoState.state === 'on') {
+        lastVideoState = {
+          type: 'video', state: 'off', ts: Date.now(),
+          source: 'android-bridge',
+        };
+        broadcast(lastVideoState, ws);
+      }
+    } else if (ws.viewerId && !findViewer(ws.viewerId, ws)) {
+      // Viewer que se fue sin "bye" (pestaña cerrada): avisar al puente
+      // para que libere su PeerConnection de ese viewer. Si el mismo
+      // viewerId ya se reconectó en otro socket, no se avisa.
+      const bridge = findVideoBridge(ws);
+      if (bridge) {
+        bridge.send(JSON.stringify({
+          type: 'webrtc', from: 'viewer', to: 'bridge',
+          viewerId: ws.viewerId, kind: 'bye',
+        }));
+      }
+    }
   });
 });
 
