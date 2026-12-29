@@ -144,6 +144,13 @@ the camera inside a 9:16 mock of the `/live` layout so you can frame the
 shot before or during streaming; with the switch off the preview is
 local-only and nothing is transmitted.
 
+Select **Silueta** in the dashboard for blocks of color and a neon contour
+in the current heart-rate zone color, with the room and objects still visible.
+The backlight pulses in time with recent heart-rate readings. On `/live`
+the video fills the panel and follows the person within the crop. The setting
+applies to the dashboard and `/live` viewers connected to the same server. Each browser renders the
+effect locally with the [MediaPipe Selfie Segmenter](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite).
+
 Honest limits: signaling uses a public STUN server but **no TURN**, so
 video works on the same network and most home connections, but can fail
 behind strict NAT/CGNAT (typical mobile data). Each extra viewer costs the

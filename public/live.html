@@ -13,6 +13,7 @@
   Si el puente envía ubicación/temperatura, esa sección aparece; si no,
   se oculta y el resto se reacomoda sin huecos.
 -->
+<link rel="stylesheet" href="./live-video-filter.css">
 <style>
   :root {
     --bg: #030509; --panel: #0a1018; --panel-edge: #1b2736;
@@ -297,6 +298,12 @@
      debe recortarse; el video (inset: 0) no se sale del panel. */
   .stage > .env-panel.with-video { margin-inline: 0; height: 96cqw;
     background: #000; overflow: visible; }
+  .env-panel.with-video::after { content: ""; position: absolute; inset: 0; z-index: 1;
+    pointer-events: none; mask-image: none;
+    background: linear-gradient(180deg, #02060cbf 0%, #02060c70 13%, #02060c20 25%,
+      transparent 37%, transparent 49%, #02060c45 63%, #02060c92 84%, #02060cda 100%); }
+  .env-panel.with-video .zones-panel, .env-panel.with-video .cards { background: transparent; }
+  .env-panel.with-video .concert-video { --concert-fit: cover; --concert-position: 50% 10%; }
   .env-panel.video-live { box-shadow: 0 -1px 0 color-mix(in srgb, var(--zone-color) 45%, transparent),
       0 0 7cqw color-mix(in srgb, var(--zone-color) 18%, transparent); }
   /* Con video el mapa ya no se mezcla con la gráfica: el hero recupera
@@ -329,18 +336,7 @@
     box-shadow: 0 0 3.5cqw rgba(255,46,77,.9);
     animation: videoBlink 1.15s ease-in-out infinite; }
   @keyframes videoBlink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
-  /* Bajo el overlay de zonas, para no taparlo. */
-  .video-badge {
-    position: absolute; top: 17cqw; left: 3cqw; z-index: 4; pointer-events: none;
-    font-size: 3.2cqw; font-weight: 800; letter-spacing: .14em;
-    padding: 1.2cqw 3.2cqw; border-radius: 999px; color: var(--text);
-    background: rgba(0,0,0,.62);
-    border: .3cqw solid color-mix(in srgb, var(--zone-color) 55%, transparent);
-    box-shadow: 0 0 4cqw color-mix(in srgb, var(--zone-color) 35%, transparent); }
-  .video-badge[hidden] { display: none; }
-  .video-badge-dot { color: #ff2e4d;
-    animation: videoBlink 1.15s ease-in-out infinite; }
-  @media (prefers-reduced-motion: reduce) { .video-dot, .video-badge-dot { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .video-dot { animation: none; } }
   .stage:has(.env-panel:not([hidden])) .bpm-block { top: 15%; }
   .stage:has(.env-panel:not([hidden])) .bpm { font-size: 30cqw; }
   .stage:has(.env-panel:not([hidden])) .bpm-meta { margin-top: 1cqw; gap: 1cqw 2cqw; }
@@ -384,15 +380,17 @@
 
   <section class="env-panel" id="envPanel" data-map-viewport hidden>
     <video id="camVideo" autoplay playsinline muted hidden></video>
+    <div class="concert-video" id="concertVideo" hidden>
+      <canvas class="concert-scene" aria-hidden="true"></canvas>
+      <canvas class="concert-silhouette" aria-hidden="true"></canvas>
+      <span class="concert-video-status" role="status" hidden></span>
+    </div>
     <div class="orbit-map-wrap" id="mapWrap">
       <div id="map" role="img" data-focus-y="0.4" aria-label="Orbiting map centered on your shared location"></div>
       <span id="mapStatus" class="map-status">Loading map…</span>
     </div>
     <div class="video-connecting" id="videoConnecting" hidden>
       <span class="video-dot"></span>Conectando video…
-    </div>
-    <div class="video-badge" id="videoBadge" hidden>
-      <span class="video-badge-dot">●</span> CÁMARA · EN VIVO
     </div>
     <div class="env-stats" id="envStats">
       <div class="env-stat"><div class="v" id="envAlt">—</div><div class="k">Altitude</div><span class="metric-flare" aria-hidden="true"></span></div>
@@ -410,6 +408,7 @@
 </div>
 
 <script src="/live-environment.js"></script>
+<script src="./live-video-filter.js"></script>
 <script>
 'use strict';
 
@@ -1291,6 +1290,12 @@ function refreshEnvironment() {
 let mediaLayoutKey = '';
 let videoOn = false;   // la app anunció cámara encendida
 let videoLive = false; // ya llegó el track de video (se está viendo)
+let concertEnabled = false;
+const concertFilter = new ConcertVideoFilter($('camVideo'), $('concertVideo'), {
+  zoneColor: () => zoneRgb,
+  readPulse: () => ({ sample: samples.at(-1), receivedAt: lastSampleAt }),
+  followSubject: true,
+});
 
 function updateMediaPanel() {
   const hasLocation = !!lastLocationAt;
@@ -1317,8 +1322,8 @@ function updateMediaPanel() {
     document.querySelector('.hero-panel').appendChild($('chartCaption'));
   }
   $('camVideo').hidden = !videoLive;
+  concertFilter.update(videoLive && concertEnabled);
   $('videoConnecting').hidden = !(videoOn && !videoLive);
-  $('videoBadge').hidden = !videoLive;
   $('mapWrap').style.display = hasLocation ? '' : 'none';
   $('envStats').hidden = videoOn && !hasLocation && !hasEnv;
   // El mapa cambia de tamaño (protagonista <-> miniatura, panel que
@@ -1572,6 +1577,9 @@ function connect() {
                (Date.now() - (msg.ts || 0) < 60000 || (lastSampleAt && Date.now() - lastSampleAt < 30000))) showLocation(msg);
     } else if (msg.type === 'env') {
       if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
+    } else if (msg.type === 'video-filter') {
+      concertEnabled = msg.enabled === true;
+      concertFilter.update(videoLive && concertEnabled);
     } else if (msg.type === 'video') {
       handleVideoState(msg);
     } else if (msg.type === 'webrtc') {

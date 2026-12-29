@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FC en vivo — Huawei Watch GT 6 Pro</title>
+<link rel="stylesheet" href="./live-video-filter.css">
 <style>
   :root {
     --bg: #000; --panel: #0a0d12; --panel-edge: #1b2330;
@@ -39,6 +40,8 @@
     border-radius: 999px; padding: 5px 14px; font-size: .85rem; cursor: pointer;
   }
   .settings-btn:hover { color: var(--text); border-color: var(--zone-color); }
+  #videoFilterBtn[aria-pressed="true"] { color: var(--zone-color); border-color: var(--zone-color); }
+  #videoFilterBtn:disabled { opacity: .55; cursor: default; }
 
   /* HERO: la gráfica del historial manda (~70% del alto); BPM superpuesto.
      Métricas y zonas quedan en franjas compactas abajo. */
@@ -268,6 +271,7 @@
   }
   .env-body { display: flex; }
   .media-wrap {
+    --concert-video-layer: 2;
     flex: 1; height: 240px; min-width: 0; position: relative;
     overflow: hidden; background: #0e1219;
   }
@@ -359,6 +363,7 @@
   <span id="connBadge" class="badge">conectando…</span>
   <span id="simBadge" class="badge sim" hidden>SIMULADO</span>
   <span class="spacer"></span>
+  <button id="videoFilterBtn" class="settings-btn" type="button" aria-pressed="false" disabled>Silueta</button>
   <button id="logBtn" class="settings-btn" type="button" aria-expanded="false">☰ Log</button>
   <button id="settingsBtn" class="settings-btn" type="button">⚙ Ajustes</button>
 </header>
@@ -401,6 +406,11 @@
   <div class="env-body">
     <div class="media-wrap" id="mediaWrap">
       <video id="camVideo" autoplay playsinline muted hidden></video>
+      <div class="concert-video" id="concertVideo" hidden>
+        <canvas class="concert-scene" aria-hidden="true"></canvas>
+        <canvas class="concert-silhouette" aria-hidden="true"></canvas>
+        <span class="concert-video-status" role="status" hidden></span>
+      </div>
       <div id="map"></div>
       <div class="video-connecting" id="videoConnecting" hidden>
         <span class="video-dot"></span>Conectando video…
@@ -499,6 +509,7 @@
   </div>
 </div>
 
+<script src="./live-video-filter.js"></script>
 <script>
 'use strict';
 
@@ -1324,6 +1335,11 @@ function connect() {
       }
     } else if (msg.type === 'env') {
       if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
+    } else if (msg.type === 'video-filter') {
+      concertEnabled = msg.enabled === true;
+      $('videoFilterBtn').disabled = false;
+      $('videoFilterBtn').setAttribute('aria-pressed', concertEnabled);
+      concertFilter.update(videoLive && concertEnabled);
     } else if (msg.type === 'video') {
       handleVideoState(msg);
     } else if (msg.type === 'webrtc') {
@@ -1331,6 +1347,7 @@ function connect() {
     }
   };
   ws.onclose = () => {
+    $('videoFilterBtn').disabled = true;
     setBadge('desconectado · reintentando…', 'stale');
     logEvent('ws', 'Desconectado del servidor; reintentando…');
     logSignalLive = false;
@@ -1458,6 +1475,16 @@ let lastLatLng = null;
 let mediaLayoutKey = '';
 let videoOn = false;   // la app anunció cámara encendida
 let videoLive = false; // ya llegó el track de video (se está viendo)
+let concertEnabled = false;
+const concertFilter = new ConcertVideoFilter($('camVideo'), $('concertVideo'), {
+  zoneColor: () => zoneRgb,
+  readPulse: () => ({ sample: samples.at(-1), receivedAt: lastSampleAt }),
+});
+
+$('videoFilterBtn').addEventListener('click', () => {
+  if (ws?.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'video-filter', enabled: !concertEnabled }));
+});
 
 function updateMediaPanel() {
   const hasLocation = !!lastLocationAt;
@@ -1468,6 +1495,7 @@ function updateMediaPanel() {
   const wrap = $('mediaWrap');
   wrap.classList.toggle('video-on', videoOn);
   $('camVideo').hidden = !videoLive;
+  concertFilter.update(videoLive && concertEnabled);
   $('videoConnecting').hidden = !(videoOn && !videoLive);
   $('videoBadge').hidden = !videoLive;
   $('map').style.display = hasLocation ? '' : 'none';

@@ -50,11 +50,21 @@ const { connectionDetails } = require('./connection');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const VISION_DIR = path.dirname(require.resolve('@mediapipe/tasks-vision'));
+const VISION_ASSETS = new Set([
+  'vision_bundle.mjs',
+  'wasm/vision_wasm_internal.js',
+  'wasm/vision_wasm_internal.wasm',
+  'wasm/vision_wasm_nosimd_internal.js',
+  'wasm/vision_wasm_nosimd_internal.wasm',
+]);
 const MAX_SAMPLES = 7200; // ~2 h a 1 muestra/segundo
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -75,6 +85,7 @@ let lastEnv = null;
  * reconecta se entere si se apagó mientras estaba fuera).
  */
 let lastVideoState = null;
+let videoFilterEnabled = false;
 
 /**
  * IP LAN principal de esta máquina (para que el celular alcance el servidor
@@ -178,8 +189,11 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/dashboard') pathname = '/dashboard.html';
   if (pathname === '/live') pathname = '/live.html';
 
-  const filePath = path.normalize(path.join(PUBLIC_DIR, pathname));
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  const visionPrefix = '/video-filter/';
+  const visionAsset = pathname.startsWith(visionPrefix) ? pathname.slice(visionPrefix.length) : '';
+  const isVisionAsset = VISION_ASSETS.has(visionAsset);
+  const filePath = isVisionAsset ? path.join(VISION_DIR, visionAsset) : path.normalize(path.join(PUBLIC_DIR, pathname));
+  if (!isVisionAsset && !filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
 
@@ -288,6 +302,7 @@ wss.on('connection', (ws) => {
   // Última ubicación/entorno conocidos: el cliente decide si están frescos.
   if (lastLocation) ws.send(JSON.stringify(lastLocation));
   if (lastEnv) ws.send(JSON.stringify(lastEnv));
+  ws.send(JSON.stringify({ type: 'video-filter', enabled: videoFilterEnabled }));
   // Último estado de video: un viewer tardío (o que se reconecta) sabe
   // así si la cámara sigue encendida y puede mandar su "hello".
   if (lastVideoState) ws.send(JSON.stringify(lastVideoState));
@@ -296,6 +311,13 @@ wss.on('connection', (ws) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (!msg) return;
+
+    if (msg.type === 'video-filter') {
+      if (typeof msg.enabled !== 'boolean' || msg.enabled === videoFilterEnabled) return;
+      videoFilterEnabled = msg.enabled;
+      broadcast({ type: 'video-filter', enabled: videoFilterEnabled });
+      return;
+    }
 
     if (msg.type === 'video') {
       if (msg.state !== 'on' && msg.state !== 'off') return;
