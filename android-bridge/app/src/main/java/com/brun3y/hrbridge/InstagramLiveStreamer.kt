@@ -63,8 +63,13 @@ object InstagramLiveStreamer : ConnectChecker {
 
     @Volatile var onStateChanged: (() -> Unit)? = null
 
+    // Activo = enviando o intentándolo. ERROR/AUTH_ERROR no cuentan: si
+    // contaran, tras un fallo (p. ej. cámara ocupada) el botón quedaba en
+    // «Detener envío» y start() rechazaba reintentar.
     val isActive: Boolean
-        get() = BridgeState.igState != BridgeState.IgState.OFF
+        get() = BridgeState.igState == BridgeState.IgState.CONNECTING ||
+            BridgeState.igState == BridgeState.IgState.SENDING ||
+            BridgeState.igState == BridgeState.IgState.RECONNECTING
 
     /**
      * Arranca el envío con el perfil elegido. [front] según preferencia

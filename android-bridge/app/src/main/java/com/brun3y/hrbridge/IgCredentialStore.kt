@@ -63,18 +63,39 @@ object IgCredentialStore {
         persist(context, load(context).filterNot { it.id == id })
     }
 
+    /**
+     * Normaliza la URL de Live Producer si viene incompleta: al copiarla
+     * a mano es fácil perder el final «:443/rtmp/» y pegar solo el host
+     * (rtmps://edgetee-upload-….fbcdn.net). Para hosts de Meta sin ruta
+     * se completa de forma segura; cualquier otra cosa se deja tal cual
+     * para que la validación la rechace con un mensaje claro.
+     */
+    fun normalizeRtmpsUrl(raw: String): String {
+        val url = raw.trim()
+        if (!url.startsWith("rtmps://", ignoreCase = true)) return url
+        val rest = url.substring("rtmps://".length).trimEnd('/')
+        val authority = rest.substringBefore('/')
+        val path = rest.substringAfter('/', "")
+        val host = authority.substringBefore(':')
+        val hasPort = authority.contains(':')
+        if (path.isNotEmpty() || !host.endsWith(".fbcdn.net")) return url
+        return if (hasPort) "rtmps://$authority/rtmp/"
+        else "rtmps://$authority:443/rtmp/"
+    }
+
     /** URL válida para Instagram Live Producer: RTMPS con host y ruta. */
     fun isValidRtmpsUrl(raw: String): Boolean {
-        val url = raw.trim()
+        val url = normalizeRtmpsUrl(raw)
         if (!url.startsWith("rtmps://", ignoreCase = true)) return false
         val rest = url.substring("rtmps://".length)
         val host = rest.substringBefore('/').substringBefore(':')
-        return host.contains('.') && rest.contains('/')
+        val path = rest.substringAfter('/', "").trim('/')
+        return host.contains('.') && path.isNotEmpty()
     }
 
     /** Endpoint completo que se pasa al emisor RTMP (URL + clave). */
     fun endpoint(profile: Profile): String {
-        val base = profile.url.trim().trimEnd('/')
+        val base = normalizeRtmpsUrl(profile.url).trimEnd('/')
         val key = profile.key.trim().trimStart('/')
         return "$base/$key"
     }

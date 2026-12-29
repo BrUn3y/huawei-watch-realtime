@@ -186,6 +186,7 @@ class BridgeService : Service() {
             // Detener envío de Instagram (desde la app o la notificación):
             // libera cámara/codificador; la sesión del reloj sigue.
             InstagramLiveStreamer.stop()
+            igCameraWanted = false
             if (running) {
                 startForegroundWithNotification()
                 publishState()
@@ -218,7 +219,12 @@ class BridgeService : Service() {
             igCameraWanted = true
             startForegroundWithNotification()
             val front = prefs.getBoolean(KEY_VIDEO_FRONT, true)
-            InstagramLiveStreamer.onStateChanged = { publishState() }
+            InstagramLiveStreamer.onStateChanged = {
+                // Si el envío falló o terminó, el FGS ya no necesita el
+                // tipo camera por Instagram.
+                if (!InstagramLiveStreamer.isActive) igCameraWanted = false
+                publishState()
+            }
             InstagramLiveStreamer.start(this, profile, front)
             publishState()
             return START_STICKY

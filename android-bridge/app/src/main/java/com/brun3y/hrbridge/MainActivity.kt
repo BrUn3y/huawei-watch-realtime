@@ -988,7 +988,10 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
-        val url = etIgUrl?.text?.toString()?.trim().orEmpty()
+        val url = IgCredentialStore.normalizeRtmpsUrl(
+            etIgUrl?.text?.toString()?.trim().orEmpty()
+        )
+        if (url.isNotEmpty()) etIgUrl?.setText(url)
         val key = etIgKey?.text?.toString()?.trim().orEmpty()
         if (!IgCredentialStore.isValidRtmpsUrl(url)) {
             Toast.makeText(this, R.string.ig_invalid_url, Toast.LENGTH_LONG)
@@ -1049,9 +1052,7 @@ class MainActivity : AppCompatActivity() {
                 R.string.ig_btn_send
             }
         )
-        if (!InstagramLiveStreamer.isActive &&
-            BridgeState.igState == BridgeState.IgState.OFF
-        ) {
+        if (!InstagramLiveStreamer.isActive) {
             igPreview?.visibility = View.GONE
         }
     }
