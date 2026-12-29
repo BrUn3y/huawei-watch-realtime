@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Heart Rate</title>
+<title>FC en vivo · WristWave</title>
 <!--
   Vista vertical 9:16 SOLO de visualización, pensada para lives de
   Instagram (captura de pantalla del celular u OBS como fuente de navegador
@@ -15,339 +15,290 @@
 -->
 <style>
   :root {
-    --bg: #030509; --panel: #0a1018; --panel-edge: #1b2736;
-    --text: #f7faff; --muted: #94a6bd;
-    --z1: #79d4ff; --z2: #459bff; --z3: #36e6a1; --z4: #ffbf4f; --z5: #ff557b;
-    --zone-color: #79d4ff;
+    --bg: #000; --panel: #0a0d12; --panel-edge: #1b2330;
+    --text: #f2f5f9; --muted: #8b96a5;
+    --z1: #7d8aa0; --z2: #3fa7ff; --z3: #35d07f; --z4: #ffb02e; --z5: #ff4747;
+    --zone-color: #35d07f; /* lo actualiza JS con transición suave */
   }
   * { box-sizing: border-box; margin: 0; }
-  html, body { height: 100%; overflow: hidden; }
+  html, body { height: 100%; }
   body {
-    background: var(--bg); color: var(--text);
+    background: #000; color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     display: flex; justify-content: center;
   }
-  .live-frame {
-    container-type: inline-size;
-    width: min(100vw, calc(100dvh * 9 / 16)); height: 100dvh; flex: none;
-  }
+  /* Escenario 9:16: en un celular vertical ocupa toda la pantalla; en una
+     ventana ancha (OBS/escritorio) se centra con el ancho que da el alto.
+     container-type permite dimensionar todo en cqw (relativo al escenario),
+     así la composición es idéntica a 390px o a 1080x1920. */
   .stage {
-    container-type: inline-size; isolation: isolate; width: 100%; height: 100%;
-    display: flex; flex-direction: column; gap: 2cqw;
-    padding: 0 0 max(2.5cqw, env(safe-area-inset-bottom));
-    background: radial-gradient(ellipse at 50% 0%,
-      color-mix(in srgb, var(--zone-color) 15%, transparent), transparent 70%);
+    container-type: inline-size;
+    width: min(100vw, calc(100dvh * 9 / 16));
+    height: 100dvh;
+    display: flex; flex-direction: column;
+    padding: 4.5cqw 5cqw 4cqw;
+    gap: 3.2cqw;
+    overflow: hidden;
+    background-image: radial-gradient(ellipse 110% 46% at 50% -6%,
+      color-mix(in srgb, var(--zone-color) 20%, transparent), transparent 70%);
   }
-  .stage > * { flex-shrink: 0; }
-  .stage > :not(.hero-panel) { margin-inline: 3cqw; }
 
-  /* One large chart fills the hero, including the area behind the BPM. */
-  .hero-panel {
-    position: relative; isolation: isolate; flex: 1 1 0; min-height: 0;
-    border: 0; border-radius: 0; overflow: hidden;
-    background: radial-gradient(ellipse 90% 65% at 50% 25%,
-      color-mix(in srgb, var(--zone-color) 12%, transparent), transparent 85%),
-      linear-gradient(160deg, #07101b, #02050a 80%);
+  /* Cabecera: badge LIVE pulsante + sesión */
+  .topbar { display: flex; align-items: center; gap: 3cqw; }
+  .live-badge {
+    display: inline-flex; align-items: center; gap: 2cqw;
+    background: #ff2e4d; color: #fff; font-weight: 900;
+    font-size: 4.6cqw; letter-spacing: .14em;
+    padding: 1.6cqw 4.2cqw; border-radius: 999px;
+    box-shadow: 0 0 5cqw rgba(255,46,77,.75);
+    animation: livePulse 1.15s ease-in-out infinite;
   }
-  .hero-panel::after {
-    content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
-    background: radial-gradient(ellipse 80% 48% at 50% 30%, rgba(2,5,10,.65), transparent 90%),
-      linear-gradient(to bottom, rgba(2,5,10,.35), transparent 65%);
+  .live-dot {
+    width: 2.6cqw; height: 2.6cqw; border-radius: 50%; background: #fff;
+    animation: liveBlink 1.15s ease-in-out infinite;
   }
-  #chart { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
-  .topbar {
-    position: absolute; top: max(4cqw, env(safe-area-inset-top)); left: 4cqw; right: 4cqw; z-index: 2;
-    display: flex; align-items: center; gap: 3cqw;
+  @keyframes livePulse {
+    0%, 100% { box-shadow: 0 0 2.5cqw rgba(255,46,77,.45); transform: scale(1); }
+    50%      { box-shadow: 0 0 7cqw rgba(255,46,77,.95); transform: scale(1.045); }
   }
-  .source-status { color: var(--muted); font-size: 2.6cqw; font-weight: 650;
-    letter-spacing: .12em; text-transform: uppercase; }
-  .source-status[hidden] { display: none; }
-  .source-status.sim { color: #d5a4ff; }
-  .spacer { flex: 1; }
-  .session { color: var(--muted); font-size: 2.7cqw; line-height: 1.3;
-    font-weight: 600; letter-spacing: .1em; text-transform: uppercase; text-align: right; }
-  .session b { color: var(--text); font-size: 4.6cqw; letter-spacing: .02em;
-    font-variant-numeric: tabular-nums; }
-  .bpm-block {
-    position: absolute; z-index: 2; top: 20%; left: 3cqw; right: 3cqw;
-    text-align: center; pointer-events: none;
+  @keyframes liveBlink {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: .25; }
   }
-  .bpm-row { display: flex; align-items: center; justify-content: center; gap: 2cqw; }
-  .heart { font-size: 10cqw; line-height: 1; color: var(--zone-color);
+  .live-badge.stale { background: #3a4353; box-shadow: none; animation: none; }
+  .live-badge.stale .live-dot { animation: none; opacity: .5; }
+  .live-badge.sim { background: #c792ea; color: #000; }
+  .topbar .spacer { flex: 1; }
+  .session { color: var(--muted); font-size: 4cqw; font-weight: 700;
+    font-variant-numeric: tabular-nums; text-align: right; }
+  .session b { color: var(--text); font-size: 5cqw; }
+
+  /* BPM protagonista */
+  .bpm-block { text-align: center; }
+  .bpm-row { display: flex; align-items: center; justify-content: center; gap: 3.5cqw; }
+  .heart { font-size: 13cqw; line-height: 1; color: var(--zone-color);
     filter: drop-shadow(0 0 4cqw var(--zone-color)); will-change: transform; }
   .bpm {
-    font-size: 35cqw; font-weight: 850; line-height: .95; letter-spacing: -.055em;
-    font-variant-numeric: tabular-nums; color: var(--text);
-    text-shadow: 0 2px 2cqw #000, 0 0 9cqw color-mix(in srgb, var(--zone-color) 60%, transparent);
+    font-size: 37cqw; font-weight: 800; line-height: .92;
+    font-variant-numeric: tabular-nums; color: var(--zone-color);
+    text-shadow: 0 0 8cqw color-mix(in srgb, var(--zone-color) 85%, transparent),
+                 0 0 22cqw color-mix(in srgb, var(--zone-color) 45%, transparent);
     will-change: transform;
   }
-  .bpm.stale { color: var(--muted); text-shadow: 0 2px 2cqw #000; }
-  .bpm, .heart { transition: color .6s ease, text-shadow .6s ease, filter .6s ease; }
-  .bpm-unit { font-size: 3.5cqw; font-weight: 800; letter-spacing: .16em; }
+  .bpm.stale { color: var(--muted); text-shadow: none; }
+  .bpm-unit { color: var(--text); font-size: 5cqw; font-weight: 800; letter-spacing: .3em; }
   .bpm-meta {
-    position: relative; isolation: isolate; width: fit-content; max-width: 100%;
-    display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center;
-    gap: 1.8cqw 2.5cqw; margin: 3cqw auto 0; padding: 1.6cqw 2.5cqw;
-  }
-  .bpm-meta::before {
-    content: ""; position: absolute; inset: -2cqw -3cqw; z-index: -1; pointer-events: none;
-    background: radial-gradient(ellipse, rgba(2,5,10,.82) 20%, rgba(2,5,10,.58) 60%, transparent 80%);
-    filter: blur(1cqw);
+    display: flex; align-items: center; justify-content: center;
+    gap: 3.5cqw; margin-top: 2.5cqw; flex-wrap: wrap;
   }
   .zone {
-    font-size: 3.8cqw; line-height: 1.2; font-weight: 800; padding: 1.3cqw 3cqw;
-    border-radius: 999px; background: var(--zone-color); color: #030509;
-    box-shadow: 0 0 4cqw color-mix(in srgb, var(--zone-color) 45%, transparent);
+    font-size: 5.4cqw; font-weight: 800; padding: 1.4cqw 5.5cqw;
+    border-radius: 999px; background: var(--zone-color); color: #000;
+    box-shadow: 0 0 5cqw color-mix(in srgb, var(--zone-color) 70%, transparent);
   }
-  .stage:not(.is-stale) .zone { animation: zone-badge-glow 2.2s ease-in-out infinite; }
-  @keyframes zone-badge-glow {
-    50% { box-shadow: 0 0 6cqw color-mix(in srgb, var(--zone-color) 65%, transparent),
-      0 0 1.5cqw color-mix(in srgb, var(--zone-color) 35%, transparent); }
-  }
-  .pct { font-size: 3.8cqw; font-weight: 750; font-variant-numeric: tabular-nums;
-    text-shadow: 0 1px 1cqw #000; }
-  .trend { grid-column: 1 / -1; font-size: 3.2cqw; line-height: 1.2; font-weight: 700;
-    color: var(--muted); min-height: 1.2em; text-shadow: 0 1px 1cqw #000; }
+  .pct { font-size: 5.4cqw; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .trend { font-size: 4.4cqw; font-weight: 700; color: var(--muted);
+    font-variant-numeric: tabular-nums; min-height: 1.2em; }
   .trend.up { color: var(--z5); } .trend.down { color: var(--z3); }
-  .zone-progress { grid-column: 1 / -1; width: 58cqw; max-width: 100%;
-    justify-self: center; margin-top: .8cqw; }
-  .zone-progress[hidden] { display: none; }
-  .zone-progress-label { display: flex; justify-content: space-between; gap: 2cqw;
-    color: #b7c7d9; font-size: 2.2cqw; line-height: 1.2; font-weight: 600;
-    letter-spacing: .04em; text-shadow: 0 1px 1cqw #000; }
-  .zone-progress-label b { color: var(--zone-color); font-weight: 750; }
-  .zone-progress-track { height: .7cqw; margin-top: 1.2cqw; border-radius: 999px;
-    overflow: hidden; background: #ffffff13; }
-  .zone-progress-fill { height: 100%; width: 0%; border-radius: inherit;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--zone-color) 40%, transparent), var(--zone-color));
-    box-shadow: 0 0 1.5cqw var(--zone-color); transition: width .8s ease; }
-  .stage.is-stale .zone-progress { opacity: .45; }
+
+  /* Gráfica en vivo */
+  .chart-panel {
+    flex: 1; min-height: 34cqw; position: relative;
+    background: var(--panel); border: 1px solid
+      color-mix(in srgb, var(--zone-color) 35%, var(--panel-edge));
+    border-radius: 4.5cqw; overflow: hidden;
+    box-shadow: 0 0 9cqw color-mix(in srgb, var(--zone-color) 15%, transparent);
+  }
+  #chart { position: absolute; inset: 0; width: 100%; height: 100%; }
   .chart-caption {
-    position: absolute; bottom: 3.2cqw; left: 4cqw; right: 4cqw; z-index: 2;
-    display: flex; justify-content: space-between; gap: 2cqw; pointer-events: none;
-    color: var(--muted); font-size: 2.4cqw; line-height: 1.2; font-weight: 650; letter-spacing: .12em;
+    position: absolute; left: 4cqw; bottom: 2.4cqw; pointer-events: none;
+    color: var(--muted); font-size: 2.9cqw; letter-spacing: .16em;
     text-transform: uppercase;
   }
 
-  .zones-panel {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1cqw;
-    padding: 1.2cqw; border: 1px solid var(--panel-edge); border-radius: 3.5cqw;
-    background: #080e16;
-  }
-  .zrow { position: relative; display: flex; flex-direction: column; gap: 1cqw; min-width: 0;
-    text-align: center; padding: 1.4cqw .8cqw; border-radius: 2.4cqw;
-    transition: background .6s ease, box-shadow .6s ease; }
-  .zrow.active { background: color-mix(in srgb, var(--row-color) 15%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--row-color) 55%, transparent),
-      inset 0 0 2cqw color-mix(in srgb, var(--row-color) 6%, transparent),
-      0 0 2.5cqw color-mix(in srgb, var(--row-color) 12%, transparent);
-    animation: zone-breathe 4.8s cubic-bezier(.45, 0, .55, 1) infinite; }
-  @keyframes zone-breathe {
-    50% { background: color-mix(in srgb, var(--row-color) 19%, transparent);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--row-color) 72%, transparent),
-        inset 0 0 2.5cqw color-mix(in srgb, var(--row-color) 9%, transparent),
-        0 0 3.5cqw color-mix(in srgb, var(--row-color) 20%, transparent); }
-  }
-  .zrow.active .zname b { text-shadow: 0 0 1cqw color-mix(in srgb, var(--row-color) 55%, transparent); }
-  .zrow.active .ztime { color: var(--text); font-weight: 700; }
-  .zrow.active .zbar { box-shadow: 0 0 1cqw color-mix(in srgb, var(--row-color) 25%, transparent); }
-  .zrow.active::after { content: ""; position: absolute; top: 1.2cqw; right: 1.2cqw;
-    width: .7cqw; height: .7cqw; border-radius: 50%; background: var(--row-color);
-    box-shadow: 0 0 1cqw var(--row-color); }
-  .stage.is-stale .zrow.active { animation: none; box-shadow: inset 0 0 0 1px #ffffff25; }
-  .stage.is-stale .zrow.active .zname b { text-shadow: none; }
-  .stage.is-stale .zrow.active .zbar { box-shadow: none; }
-  .zname { display: flex; flex-direction: column; gap: .5cqw; line-height: 1.2; color: var(--row-color); }
-  .zname b { font-size: 4cqw; } .zname span { font-size: 2.25cqw; font-weight: 650; }
-  .zbar { height: 1.4cqw; background: #121d2b; border-radius: 999px; overflow: hidden; }
-  .zfill { height: 100%; width: 0%; border-radius: 999px; transition: width .8s ease; }
-  .ztime { color: #bcc8d7; font-size: 2.7cqw; line-height: 1.2; font-variant-numeric: tabular-nums; }
-
-  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5cqw; }
-  .stat { position: relative; overflow: hidden;
-    background: linear-gradient(145deg, #0e1723, #070c13); border: 1px solid var(--panel-edge);
-    border-radius: 3cqw; padding: 1.5cqw 1cqw; text-align: center; min-width: 0;
-    transition: border-color .6s ease;
-  }
-  .stat .v { font-size: 4.5cqw; line-height: 1.1; font-weight: 750; color: #becde0;
-    font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .stat .k { color: var(--muted); font-size: 2cqw; line-height: 1.2;
-    font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-top: .8cqw; }
-  .stat.primary { padding-block: 2.8cqw;
-    border-color: color-mix(in srgb, var(--zone-color) 32%, var(--panel-edge));
-    background: linear-gradient(155deg, color-mix(in srgb, var(--zone-color) 10%, #0b1320), #070d16); }
-  .stat.primary::before { content: ""; position: absolute; inset: 0 18% auto; height: 1px;
-    background: var(--zone-color); box-shadow: 0 0 2cqw var(--zone-color); }
-  .stat.primary .v { color: var(--text); font-size: 6.8cqw; line-height: 1.05; font-weight: 850; }
-  .stat.primary .k { color: #bfcede; font-size: 2.2cqw; }
-  .metric-flare { position: absolute; top: -50%; left: 0; width: 45%; height: 200%;
-    opacity: 0; pointer-events: none; transform: translateX(-150%) skewX(-18deg);
-    background: linear-gradient(90deg, transparent, #ffffff20 40%,
-      color-mix(in srgb, var(--zone-color) 45%, transparent) 65%, transparent);
-    mix-blend-mode: screen; }
-  @media (prefers-reduced-motion: reduce) {
-    .zrow.active, .stage:not(.is-stale) .zone { animation: none; }
-  }
-
+  /* Mapa/video + entorno (ubicación/altitud/temperatura). Oculto sin
+     datos: display:none hace que el resto se reacomode sin dejar hueco.
+     Con la cámara encendida el video ocupa el mismo alto que el mapa
+     (44cqw) y el mapa queda de miniatura, sin romper el 9:16. */
   .env-panel {
-    position: relative; isolation: isolate; background: var(--panel);
-    border: 0; border-radius: 0; overflow: hidden;
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 4.5cqw; overflow: hidden;
   }
   .env-panel[hidden] { display: none; }
-  /* Share one backdrop and blend the streets into the lower chart. */
-  .stage:has(> .env-panel.with-location:not([hidden])) .hero-panel { background: transparent; }
-  .stage > .env-panel.with-location { --map-overlap: 40cqw;
-    margin-inline: 0; height: 96cqw; background: transparent; overflow: visible; isolation: auto; }
-  .env-panel.with-location .chart-caption { z-index: 3; bottom: calc(100% + 5.2cqw);
-    text-shadow: 0 1px 4px #02050a; }
-  .env-panel.with-location .zones-panel { position: absolute; z-index: 2; top: 1cqw; left: 3cqw; right: 3cqw;
-    border: 0; border-radius: 0; pointer-events: none;
-    background: linear-gradient(180deg, #02060c77, #02060c22);
-    text-shadow: 0 1px 4px #000; }
-  .orbit-map-wrap { position: absolute; inset: 0;
-    overflow: hidden; background: #02050a; }
-  .env-panel.with-location .orbit-map-wrap { top: calc(-1 * var(--map-overlap));
-    --map-fade: linear-gradient(180deg, transparent 0, #0000000d 6cqw,
-      #0000003d 15cqw, #0000009e 27cqw, #000 var(--map-overlap));
-    -webkit-mask-image: var(--map-fade); mask-image: var(--map-fade);
-    mix-blend-mode: screen; }
-  .env-panel.with-location::after { content: ""; position: absolute; inset: 0 0 4cqw; z-index: 1;
-    pointer-events: none; background: linear-gradient(90deg, #02060cbb, #02060c66 32%,
-      transparent 44%, transparent 56%, #02060c66 68%, #02060cbb);
-    mask-image: linear-gradient(transparent, #000 15%, #000 85%, transparent); }
-  #map { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .orbit-map-surface { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .orbit-map-surface.is-fallback { inset: -50%; width: 200%; height: 200%;
-    transform-origin: center; will-change: transform; }
-  .orbit-map-wrap::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
-    background: radial-gradient(ellipse, transparent 55%, #02060c66 100%); }
-  .map-status { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    color: var(--muted); font-size: 2.3cqw; text-align: center; width: 85%; pointer-events: none; }
-  .map-status[hidden] { display: none; }
-  .orbit-map-credit { position: absolute; right: 0; bottom: 0; z-index: 2; max-width: 100%;
-    padding: 2px 3px; font-size: max(7px, 1cqw); line-height: 1.2; text-align: right;
-    color: #9fb2c5; background: #02060cbb; }
-  .orbit-map-credit a { color: inherit; text-decoration: none; }
-  .orbit-map-credit summary { display: flex; align-items: center; justify-content: center;
-    width: max(14px, 1.6cqw); height: max(14px, 1.6cqw); list-style: none; cursor: pointer;
-    border: 1px solid #8da3ba66; border-radius: 50%; font-family: Georgia, serif;
-    font-style: italic; font-size: max(10px, 1.2cqw); opacity: .75; }
-  .orbit-map-credit summary::marker { content: ""; }
-  .orbit-map-credit summary::-webkit-details-marker { display: none; }
-  .orbit-map-credit:not([open]) .orbit-map-credit-text { display: none; }
-  .orbit-map-credit[open] summary { float: right; margin-left: 5px; }
-  .orbit-marker { width: 32px; height: 32px; position: relative; z-index: 4; }
-  .orbit-map-callout { position: absolute; z-index: 5; left: 50%; width: 0; height: 0;
-    pointer-events: none; color: var(--zone-color); }
-  .orbit-map-callout svg { position: absolute; left: 0; bottom: 0; width: 12cqw; height: 4cqw;
-    overflow: visible; fill: none; stroke: currentColor; stroke-width: 1;
-    opacity: .8; filter: drop-shadow(0 0 2px #02060c); }
-  .orbit-map-callout path { vector-effect: non-scaling-stroke; }
-  .orbit-map-callout-name { position: absolute; left: 2.2cqw; bottom: 3.2cqw;
-    color: var(--zone-color); font: 400 max(10px, 2.4cqw)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-    letter-spacing: .04em; white-space: nowrap;
-    text-shadow: 0 1px 4px #000, 0 0 1cqw color-mix(in srgb, var(--zone-color) 45%, transparent); }
-  .orbit-marker-core { position: absolute; inset: 7px; border-radius: 50%; background: var(--zone-color);
-    border: 1px solid #e9f8ff; box-shadow: 0 0 9px 3px var(--zone-color);
-    animation: map-point-blink 1.9s ease-in-out infinite; }
-  .orbit-marker-core::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
-  .orbit-marker-ring { position: absolute; inset: 4px; border: 1px solid var(--zone-color);
-    background: color-mix(in srgb, var(--zone-color) 12%, transparent); border-radius: 50%;
-    box-shadow: 0 0 10px color-mix(in srgb, var(--zone-color) 40%, transparent);
-    animation: map-beacon 3.8s ease-out infinite; }
-  .has-old-fix .orbit-marker-core { background: color-mix(in srgb, var(--zone-color) 25%, #07101b); }
-  @keyframes map-point-blink {
-    0%, 100% { opacity: .65; transform: scale(.95); box-shadow: 0 0 8px 2px var(--zone-color); }
-    50% { opacity: 1; transform: scale(1.07); box-shadow: 0 0 18px 6px var(--zone-color); }
+  .env-panel.video-live {
+    border-color: color-mix(in srgb, var(--zone-color) 45%, var(--panel-edge));
+    box-shadow: 0 0 7cqw color-mix(in srgb, var(--zone-color) 18%, transparent);
   }
-  @keyframes map-beacon { 0% { transform: scale(.7); opacity: .65; } 100% { transform: scale(1.6); opacity: 0; } }
-  .maplibregl-map, .leaflet-container { background: #040b13; font: inherit; }
-  .weather-credit { display: block; color: #91a9bf; font-size: max(7px, 1.6cqw); line-height: 1.2;
-    margin-top: .3cqw; text-decoration: none; text-transform: none; letter-spacing: 0; }
-  .weather-credit[hidden] { display: none; }
-  @media (prefers-reduced-motion: reduce) { .orbit-marker-ring, .orbit-marker-core { animation: none; } }
-  .env-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1cqw; padding: 1.5cqw; }
-  .env-stat { position: relative; overflow: hidden; text-align: center; min-width: 0; border-radius: 1.2cqw; }
-  .env-stat .v { font-size: 4cqw; line-height: 1.1; font-weight: 800;
+  .media-wrap {
+    height: 44cqw; position: relative; overflow: hidden; background: #0e1219;
+  }
+  #map { position: absolute; inset: 0; z-index: 1; background: #0e1219; }
+  #camVideo {
+    position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%;
+    object-fit: cover; background: #000; pointer-events: none;
+  }
+  #camVideo[hidden] { display: none; }
+  /* Con video (conectando o en vivo) el mapa se encoge a miniatura. */
+  .media-wrap.video-on #map {
+    inset: auto; right: 2.5cqw; bottom: 2.5cqw; z-index: 4;
+    width: 28%; height: auto; aspect-ratio: 4 / 3;
+    border: .35cqw solid color-mix(in srgb, var(--zone-color) 60%, transparent);
+    border-radius: 2.5cqw; overflow: hidden;
+    box-shadow: 0 1.5cqw 6cqw rgba(0,0,0,.65),
+                0 0 4cqw color-mix(in srgb, var(--zone-color) 35%, transparent);
+  }
+  .video-connecting {
+    position: absolute; inset: 0; z-index: 3; pointer-events: none;
+    display: flex; align-items: center; justify-content: center; gap: 2.5cqw;
+    color: var(--muted); font-size: 4cqw; font-weight: 700;
+    letter-spacing: .12em; text-transform: uppercase;
+    background: radial-gradient(ellipse 80% 90% at 50% 50%,
+      color-mix(in srgb, var(--zone-color) 12%, transparent), transparent 70%),
+      #05070a;
+  }
+  .video-connecting[hidden] { display: none; }
+  .video-dot {
+    width: 2.6cqw; height: 2.6cqw; border-radius: 50%; background: #ff2e4d;
+    box-shadow: 0 0 3.5cqw rgba(255,46,77,.9);
+    animation: videoBlink 1.15s ease-in-out infinite;
+  }
+  @keyframes videoBlink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  .video-badge {
+    position: absolute; top: 2.5cqw; left: 2.5cqw; z-index: 5;
+    pointer-events: none;
+    font-size: 3.2cqw; font-weight: 800; letter-spacing: .14em;
+    padding: 1.2cqw 3.2cqw; border-radius: 999px; color: var(--text);
+    background: rgba(0,0,0,.62);
+    border: .3cqw solid color-mix(in srgb, var(--zone-color) 55%, transparent);
+    box-shadow: 0 0 4cqw color-mix(in srgb, var(--zone-color) 35%, transparent);
+  }
+  .video-badge[hidden] { display: none; }
+  .video-badge-dot { color: #ff2e4d;
+    animation: videoBlink 1.15s ease-in-out infinite; }
+  .env-stats {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 2cqw; padding: 3cqw 3.5cqw;
+  }
+  .env-stats[hidden] { display: none; }
+  .env-stat { text-align: center; min-width: 0; }
+  .env-stat .v { font-size: 5cqw; font-weight: 800;
     font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .env-stat .k { color: var(--muted); font-size: 2.1cqw; line-height: 1.2;
-    letter-spacing: .03em; text-transform: uppercase; margin-top: .3cqw; }
-  .env-panel.with-location .env-stats { position: absolute; z-index: 2; top: 24cqw; left: 0; right: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 26cqw; row-gap: 1.2cqw;
-    padding: 0 4cqw; pointer-events: none; }
-  .env-panel.with-location .env-stat { padding: .6cqw 1cqw; text-align: left;
-    text-shadow: 0 1px 4px #000, 0 0 1.5cqw #000; }
-  .env-panel.with-location .env-stat:nth-child(even) { text-align: right; }
-  .env-panel.with-location .weather-credit { pointer-events: auto; }
-  .env-panel.with-location .cards { position: absolute; z-index: 2; left: 3cqw; right: 3cqw; bottom: 3cqw;
-    gap: 1.2cqw; padding: 0; pointer-events: none;
-    background: linear-gradient(180deg, #02060c22, #02060c66); }
-  .env-panel.with-location .cards .stat { border: 0; border-radius: 1cqw; background: transparent;
-    text-shadow: 0 1px 5px #000, 0 0 1.8cqw #000; }
-  .env-panel.with-location .cards .stat.primary::before { display: none; }
-  .env-panel:not(.with-location) .env-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .stage:has(.env-panel:not([hidden])) .bpm-block { top: 15%; }
-  .stage:has(.env-panel:not([hidden])) .bpm { font-size: 30cqw; }
-  .stage:has(.env-panel:not([hidden])) .bpm-meta { margin-top: 1cqw; gap: 1cqw 2cqw; }
-  .stage:has(.env-panel:not([hidden])) .stat { padding-block: 1.5cqw; }
-  .stage:has(.env-panel:not([hidden])) .stat.primary { padding-block: 2cqw; }
+  .env-stat .k { color: var(--muted); font-size: 2.7cqw;
+    letter-spacing: .08em; text-transform: uppercase; margin-top: .6cqw; }
+  .env-coords {
+    padding: 0 3.5cqw 3cqw; color: var(--muted); text-align: center;
+    font-family: ui-monospace, Menlo, monospace; font-size: 3.2cqw;
+  }
+  .env-coords[hidden] { display: none; }
+  /* Punto brillante de ubicación sobre el mapa */
+  .glow-dot {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 3px solid var(--zone-color);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--zone-color) 35%, transparent),
+                0 0 22px 8px color-mix(in srgb, var(--zone-color) 80%, transparent);
+    animation: dotPulse 1.4s ease-in-out infinite;
+  }
+  @keyframes dotPulse {
+    0%, 100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--zone-color) 35%, transparent),
+                           0 0 16px 5px color-mix(in srgb, var(--zone-color) 70%, transparent); }
+    50%      { box-shadow: 0 0 0 10px color-mix(in srgb, var(--zone-color) 18%, transparent),
+                           0 0 28px 12px color-mix(in srgb, var(--zone-color) 90%, transparent); }
+  }
+  .leaflet-container { background: #0e1219; font: inherit; }
+  .leaflet-control-attribution {
+    background: rgba(0,0,0,.55) !important; color: #8b96a5 !important;
+    font-size: 9px !important;
+  }
+  .leaflet-control-attribution a { color: #8b96a5 !important; }
+
+  /* Métricas clave */
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.6cqw; }
+  .stat {
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 3.8cqw; padding: 3cqw 1.5cqw; text-align: center;
+  }
+  .stat .v { font-size: 6.4cqw; font-weight: 800;
+    font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat .k { color: var(--muted); font-size: 2.8cqw; letter-spacing: .08em;
+    text-transform: uppercase; margin-top: .8cqw; }
+  .stat.hot .v { color: var(--zone-color);
+    text-shadow: 0 0 3.5cqw color-mix(in srgb, var(--zone-color) 55%, transparent); }
+
+  /* Tiempo en zona */
+  .zones-panel {
+    background: var(--panel); border: 1px solid var(--panel-edge);
+    border-radius: 4.5cqw; padding: 3.4cqw 4cqw;
+    display: flex; flex-direction: column; gap: 2cqw;
+  }
+  .zrow { display: flex; align-items: center; gap: 3cqw; }
+  .zname { font-weight: 700; font-size: 3.6cqw; width: 26cqw; flex: none; }
+  .zbar { flex: 1; height: 2.4cqw; background: #0e1219;
+    border-radius: 999px; overflow: hidden; }
+  .zfill { height: 100%; width: 0%; border-radius: 999px;
+    transition: width .8s cubic-bezier(.2,.8,.25,1); }
+  .ztime { color: var(--muted); font-size: 3.6cqw; width: 15cqw; flex: none;
+    text-align: right; font-variant-numeric: tabular-nums; }
+
+  footer {
+    color: var(--muted); font-size: 3.4cqw; text-align: center;
+    letter-spacing: .1em; text-transform: uppercase;
+  }
+  footer b { color: var(--text); }
 </style>
 </head>
 <body>
-<div class="live-frame">
-<main class="stage is-stale" id="liveStage">
-  <section class="hero-panel" aria-label="Live heart rate and history">
-    <canvas id="chart" aria-label="Heart rate over the full session"></canvas>
-    <div class="topbar">
-      <span id="sourceStatus" class="source-status">No signal</span>
-      <span class="spacer"></span>
-      <div class="session">Session<br><b id="elapsed">00:00</b></div>
+<main class="stage">
+  <div class="topbar">
+    <span id="liveBadge" class="live-badge stale"><span class="live-dot"></span><span id="liveText">EN VIVO</span></span>
+    <span class="spacer"></span>
+    <div class="session">sesión<br><b id="elapsed">00:00</b></div>
+  </div>
+
+  <section class="bpm-block">
+    <div class="bpm-row">
+      <div id="heart" class="heart">♥</div>
+      <div id="bpm" class="bpm stale">--</div>
+      <div class="bpm-unit">BPM</div>
     </div>
-    <div class="bpm-block">
-      <div class="bpm-row">
-        <div id="heart" class="heart">♥</div>
-        <div id="bpm" class="bpm stale">--</div>
-        <div class="bpm-unit">BPM</div>
-      </div>
-      <div class="bpm-meta">
-        <div id="zone" class="zone">No signal</div>
-        <div id="pct" class="pct">—% max HR</div>
-        <div id="trend" class="trend"></div>
-        <div id="zoneProgressPanel" class="zone-progress" hidden>
-          <div class="zone-progress-label"><span id="nextZoneLabel">Next zone</span><b id="nextZoneGap">—</b></div>
-          <div id="zoneProgress" class="zone-progress-track" role="progressbar"
-            aria-label="Progress through the current heart rate zone" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div id="zoneProgressFill" class="zone-progress-fill"></div>
-          </div>
-        </div>
-      </div>
+    <div class="bpm-meta">
+      <div id="zone" class="zone">sin señal</div>
+      <div id="pct" class="pct">— % FC máx</div>
+      <div id="trend" class="trend"></div>
     </div>
-    <div class="chart-caption" id="chartCaption"><span>Heart rate</span><span>Full session</span></div>
   </section>
 
-  <section class="zones-panel" id="zones" aria-label="Time in the five heart rate zones"></section>
+  <section class="chart-panel">
+    <canvas id="chart"></canvas>
+    <div class="chart-caption">Historial en vivo · últimos 10 min</div>
+  </section>
 
-  <section class="env-panel" id="envPanel" data-map-viewport hidden>
-    <div class="orbit-map-wrap" id="mapWrap">
-      <div id="map" role="img" data-focus-y="0.4" aria-label="Orbiting map centered on your shared location"></div>
-      <span id="mapStatus" class="map-status">Loading map…</span>
+  <section class="env-panel" id="envPanel" hidden>
+    <div class="media-wrap" id="mediaWrap">
+      <video id="camVideo" autoplay playsinline muted hidden></video>
+      <div id="map"></div>
+      <div class="video-connecting" id="videoConnecting" hidden>
+        <span class="video-dot"></span>Conectando video…
+      </div>
+      <div class="video-badge" id="videoBadge" hidden>
+        <span class="video-badge-dot">●</span> CÁMARA · EN VIVO
+      </div>
     </div>
-    <div class="env-stats">
-      <div class="env-stat"><div class="v" id="envAlt">—</div><div class="k">Altitude</div><span class="metric-flare" aria-hidden="true"></span></div>
-      <div class="env-stat"><div class="v" id="envTemp">—</div><div class="k"><span id="envTempLabel">Temperature</span>
-        <a id="weatherCredit" class="weather-credit" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" hidden>Open-Meteo</a>
-      </div><span class="metric-flare" aria-hidden="true"></span></div>
-      <div class="env-stat"><div class="v" id="envSpeed">—</div><div class="k">Speed</div><span class="metric-flare" aria-hidden="true"></span></div>
-      <div class="env-stat"><div class="v" id="envPace">—</div><div class="k">Pace</div><span class="metric-flare" aria-hidden="true"></span></div>
+    <div class="env-stats" id="envStats">
+      <div class="env-stat"><div class="v" id="envAlt">—</div><div class="k">Altitud</div></div>
+      <div class="env-stat"><div class="v" id="envTemp">—</div><div class="k">Temperatura</div></div>
+      <div class="env-stat"><div class="v" id="envSpeed">—</div><div class="k">Velocidad</div></div>
+      <div class="env-stat"><div class="v" id="envPace">—</div><div class="k">Ritmo</div></div>
     </div>
+    <div class="env-coords" id="envCoords"></div>
   </section>
 
   <div class="cards" id="cards"></div>
 
-</main>
-</div>
+  <section class="zones-panel" id="zones"></section>
 
-<script src="/live-environment.js"></script>
+  <footer><b>WristWave</b> · Huawei Watch GT 6 Pro</footer>
+</main>
+
 <script>
 'use strict';
 
@@ -534,11 +485,11 @@ function createMetricsEngine(profile) {
 
 // Zonas por % de FC máxima: [nombre, color] (umbrales en ZONE_THRESHOLDS)
 const ZONES = [
-  ['Z1 · Easy',      '#79d4ff'],
-  ['Z2 · Base',      '#459bff'],
-  ['Z3 · Aerobic',   '#36e6a1'],
-  ['Z4 · Threshold', '#ffbf4f'],
-  ['Z5 · Maximum',   '#ff557b'],
+  ['Z1 · suave',    '#7d8aa0'],
+  ['Z2 · base',     '#3fa7ff'],
+  ['Z3 · aeróbico', '#35d07f'],
+  ['Z4 · umbral',   '#ffb02e'],
+  ['Z5 · máximo',   '#ff4747'],
 ];
 const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const ZONE_RGB = ZONES.map((z) => hexRgb(z[1]));
@@ -568,117 +519,29 @@ function fmtClock(sec) {
 
 // Tarjetas: toda la información relevante de la sesión de un vistazo.
 const CARD_DEFS = [
-  ['statAvg',      'Average',        'avgBpm',        0],
-  ['statMax',      'Maximum',        'maxBpm',        0],
-  ['statKcal',     'Calories',       'kcalTotal',     0],
-  ['statMin',      'Minimum',        'minBpm',        0],
-  ['statKcalMin',  'kcal/min',       'kcalPerMin',    1],
-  ['statReserve',  'HR reserve',     'pctReserve',    0, '%'],
-  ['statEdwards',  'Edwards TRIMP',  'edwardsTrimp',  1],
-  ['statBanister', 'Banister TRIMP', 'banisterTrimp', 1],
-  ['statDrift',    'Drift',          'driftPct',      1, '%', true],
+  ['statAvg',      'Promedio',       (m) => m.avgBpm == null ? '—' : String(Math.round(m.avgBpm)), false],
+  ['statMax',      'Máxima',         (m) => m.maxBpm == null ? '—' : String(m.maxBpm), false],
+  ['statMin',      'Mínima',         (m) => m.minBpm == null ? '—' : String(m.minBpm), false],
+  ['statKcal',     'Calorías',       (m) => m.kcalTotal == null ? '—' : String(Math.round(m.kcalTotal)), true],
+  ['statKcalMin',  'kcal/min',       (m) => m.kcalPerMin == null ? '—' : m.kcalPerMin.toFixed(1), false],
+  ['statReserve',  '% reserva',      (m) => m.pctReserve == null ? '—' : Math.round(m.pctReserve) + '%', true],
+  ['statEdwards',  'TRIMP Edwards',  (m) => m.edwardsTrimp == null ? '—' : m.edwardsTrimp.toFixed(1), true],
+  ['statBanister', 'TRIMP Banister', (m) => m.banisterTrimp == null ? '—' : m.banisterTrimp.toFixed(1), true],
+  ['statDrift',    'Deriva',         (m) => m.driftPct == null ? '—'
+    : (m.driftPct >= 0 ? '+' : '') + m.driftPct.toFixed(1) + '%', false],
 ];
-$('cards').innerHTML = CARD_DEFS.map(([id, label], index) => `
-  <section class="stat${index < 3 ? ' primary' : ''}">
+$('cards').innerHTML = CARD_DEFS.map(([id, label, , hot]) => `
+  <section class="stat${hot ? ' hot' : ''}">
     <div class="v" id="${id}">—</div><div class="k">${label}</div>
-    <span class="metric-flare" aria-hidden="true"></span>
   </section>`).join('');
-const metricAnimation = Object.fromEntries(CARD_DEFS.map(([id]) =>
-  [id, { shown: null, target: null, flashText: null, effects: [] }]));
-const environmentAnimation = Object.fromEntries(['envAlt', 'envTemp', 'envSpeed', 'envPace']
-  .map(id => [id, { flashText: null, effects: [] }]));
 
-function formatMetricValue(value, decimals, suffix = '', signed = false) {
-  if (!Number.isFinite(value)) return '—';
-  const number = Math.abs(value) < 0.5 * 10 ** -decimals ? 0 : value;
-  return `${signed && number >= 0 ? '+' : ''}${number.toFixed(decimals)}${suffix}`;
-}
-
-function flashMetric(id, state = metricAnimation[id]) {
-  const value = $(id), card = value.closest('.stat, .env-stat');
-  if (typeof card.animate !== 'function') return;
-  state.effects.forEach(effect => effect.cancel());
-  const last = samples[samples.length - 1];
-  const rgb = ZONE_RGB[last ? zoneIndex(last.bpm) : 0].join(',');
-  const rgba = alpha => `rgba(${rgb},${alpha})`;
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
-  const timing = { duration: reduced ? 200 : 650, easing: 'ease-out' };
-  const edge = card.classList.contains('env-stat') || card.closest('.env-panel.with-location') ? 0 : 1;
-  state.effects = [
-    card.animate([
-      { boxShadow: `inset 0 0 0 ${edge}px ${rgba(0)}, inset 0 0 28px ${rgba(0)}` },
-      { boxShadow: `inset 0 0 0 ${edge}px ${rgba(0.85)}, inset 0 0 28px ${rgba(0.18)}`, offset: 0.2 },
-      { boxShadow: `inset 0 0 0 ${edge}px ${rgba(0)}, inset 0 0 28px ${rgba(0)}` },
-    ], timing),
-    value.animate([
-      { textShadow: `0 0 12px ${rgba(0)}` },
-      { textShadow: `0 0 12px ${rgba(0.7)}`, offset: 0.2 },
-      { textShadow: `0 0 12px ${rgba(0)}` },
-    ], timing),
-  ];
-  if (!reduced) state.effects.push(card.querySelector('.metric-flare').animate([
-    { transform: 'translateX(-150%) skewX(-18deg)', opacity: 0 },
-    { transform: 'translateX(40%) skewX(-18deg)', opacity: 0.65, offset: 0.35 },
-    { transform: 'translateX(360%) skewX(-18deg)', opacity: 0 },
-  ], { duration: 700, easing: 'ease-out' }));
-}
-
-function setEnvironmentValue(id, text) {
-  const state = environmentAnimation[id];
-  if ($(id).textContent !== text) $(id).textContent = text;
-  if (state.flashText != null && text !== '—' && text !== state.flashText) flashMetric(id, state);
-  state.flashText = text;
-}
-
-function clearEnvironmentValues() {
-  for (const [id, state] of Object.entries(environmentAnimation)) {
-    state.effects.forEach(effect => effect.cancel());
-    state.effects = []; state.flashText = null; $(id).textContent = '—';
-  }
-}
-
-function paintMetrics(amount) {
-  for (const [id, , , decimals, suffix = '', signed = false] of CARD_DEFS) {
-    const state = metricAnimation[id];
-    let text = '—';
-    if (state.target == null) {
-      state.shown = null;
-    } else {
-      state.shown = state.shown == null ? state.target :
-        state.shown + (state.target - state.shown) * amount;
-      if (Math.abs(state.target - state.shown) < 0.02 * 10 ** -decimals) state.shown = state.target;
-      text = formatMetricValue(state.shown, decimals, suffix, signed);
-    }
-    if ($(id).textContent !== text) $(id).textContent = text;
-  }
-}
-
-function renderZoneProgress(bpm) {
-  const panel = $('zoneProgressPanel');
-  panel.hidden = !validMax(profile) || !Number.isFinite(bpm);
-  if (panel.hidden) return;
-  const zone = zoneIndex(bpm);
-  const lower = ZONE_THRESHOLDS[zone] * maxHr();
-  const upper = (ZONE_THRESHOLDS[zone + 1] ?? 1) * maxHr();
-  const percent = Math.round(100 * Math.max(0, Math.min(1, (bpm - lower) / (upper - lower))));
-  $('nextZoneLabel').textContent = zone === ZONES.length - 1 ? 'Top zone · Z5' : `Next zone · Z${zone + 2}`;
-  $('nextZoneGap').textContent = zone === ZONES.length - 1 ?
-    `${Math.round(100 * bpm / maxHr())}% max HR` : `${Math.max(0, Math.ceil(upper - bpm))} BPM away`;
-  $('zoneProgressFill').style.width = `${percent}%`;
-  $('zoneProgress').setAttribute('aria-valuenow', String(percent));
-  $('zoneProgress').setAttribute('aria-valuetext', `${percent}% through Z${zone + 1}. ${$('nextZoneGap').textContent}`);
-}
-
-$('zones').innerHTML = ZONES.map((z) => {
-  const [code, name] = z[0].split(' · ');
-  return `
-  <div class="zrow" style="--row-color:${z[1]}">
-    <span class="zname"><b>${code}</b><span>${name}</span></span>
+$('zones').innerHTML = ZONES.map((z) => `
+  <div class="zrow">
+    <span class="zname" style="color:${z[1]}">${z[0]}</span>
     <div class="zbar"><div class="zfill" style="background:${z[1]};
       box-shadow:0 0 3cqw ${z[1]}"></div></div>
     <span class="ztime">00:00</span>
-  </div>`;
-}).join('');
+  </div>`).join('');
 
 // --- Estado ---
 let samples = [];
@@ -686,63 +549,26 @@ let lastSampleAt = 0;
 let simulated = false;
 let sessionMaxBpm = 0;
 let chartDirty = true;
-const MAX_LIVE_LOG_LINES = 36;
-const liveLog = [];
-let logSignalLive = false;
-
-function appendLiveLog(text, ts = Date.now()) {
-  const date = new Date(ts);
-  const clock = [date.getHours(), date.getMinutes(), date.getSeconds()]
-    .map(value => String(value).padStart(2, '0')).join(':');
-  liveLog.push(`${clock}  ${text}`);
-  if (liveLog.length > MAX_LIVE_LOG_LINES) liveLog.shift();
-  chartDirty = true;
-}
-
-function appendSampleLog(sample, previous) {
-  const bpm = String(sample.bpm).padStart(3, '0');
-  const zone = ZONES[zoneIndex(sample.bpm)][0].replace(' · ', ' ').toUpperCase();
-  const delta = previous ? sample.bpm - previous.bpm : null;
-  const change = delta == null ? '--' : `${delta >= 0 ? '+' : ''}${delta}`;
-  const source = String(sample.source || 'unknown').replace(/\s+/g, ' ').slice(0, 12).toUpperCase();
-  appendLiveLog(`HR ${bpm} BPM  |  ${zone.padEnd(12)}  |  DELTA ${change.padStart(3)}  |  ${source}`, sample.ts);
-}
 
 function addSample(s, { fromHistory = false } = {}) {
-  const previous = samples[samples.length - 1];
   samples.push(s);
   if (s.bpm > sessionMaxBpm) sessionMaxBpm = s.bpm;
   engine.add(s.bpm, s.ts);
   chartDirty = true;
   if (!fromHistory) {
-    if (!logSignalLive) appendLiveLog('SIGNAL  Receiving heart rate');
-    logSignalLive = true;
-    appendSampleLog(s, previous);
     lastSampleAt = Date.now();
     simulated = s.source === 'simulator';
     renderStats();
-    refreshSignalStatus();
   }
 }
 
 function renderStats() {
   const m = engine.snapshot();
-  document.querySelectorAll('.zrow').forEach((row, i) => row.classList.toggle('active', i === m.zoneIndex));
-  for (const [id, , key, decimals, suffix, signed] of CARD_DEFS) {
-    const state = metricAnimation[id];
-    const target = Number.isFinite(m[key]) ? m[key] : null;
-    const text = formatMetricValue(target, decimals, suffix, signed);
-    // Flash once per new displayed reading, never on intermediate animation frames.
-    if (state.flashText != null && text !== '—' && state.flashText !== text) flashMetric(id);
-    state.flashText = text;
-    state.target = target;
-  }
-  paintMetrics(0);
-  renderZoneProgress(m.currentBpm);
   if (!m.count) return;
+  for (const [id, , format] of CARD_DEFS) $(id).textContent = format(m);
   $('elapsed').textContent = fmtClock(Math.max(0, m.durationSec));
-  $('pct').textContent = m.pctMax == null ? '—% max HR'
-    : Math.round(m.pctMax) + '% max HR';
+  $('pct').textContent = m.pctMax == null ? '— % FC máx'
+    : Math.round(m.pctMax) + '% FC máx';
   const total = m.zoneSeconds.reduce((a, b) => a + b, 0) || 1;
   document.querySelectorAll('.zfill').forEach((el, i) => {
     el.style.width = (100 * m.zoneSeconds[i] / total) + '%';
@@ -771,10 +597,8 @@ function renderTrend(m) {
 
 // --- Animación: BPM interpolado, latido y color de zona ---
 let shownBpm = null;
-let zoneRgb = ZONE_RGB[0].slice();
+let zoneRgb = ZONE_RGB[2].slice();
 let beatPhase = 0;
-let probePhase = 0;
-const PROBE_BEATS_PER_PASS = 8;
 let viewEnd = null;
 let lastFrame = performance.now();
 let chartFrameSkip = false;
@@ -795,10 +619,9 @@ function animate(now) {
     $('bpm').classList.toggle('stale', !fresh);
 
     beatPhase = (beatPhase + dt * last.bpm / 60) % 1;
-    if (fresh) probePhase = (probePhase + dt * last.bpm / 60 / PROBE_BEATS_PER_PASS) % 1;
     const pulse = fresh ? Math.exp(-beatPhase * 6) : 0;
-    $('heart').style.transform = `scale(${1 + 0.18 * pulse})`;
-    $('bpm').style.transform = `scale(${1 + 0.012 * pulse})`;
+    $('heart').style.transform = `scale(${1 + 0.32 * pulse})`;
+    $('bpm').style.transform = `scale(${1 + 0.022 * pulse})`;
 
     const target = ZONE_RGB[zoneIndex(last.bpm)];
     let changed = false;
@@ -811,14 +634,13 @@ function animate(now) {
       document.documentElement.style.setProperty('--zone-color',
         `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`);
     }
-    const zoneName = fresh ? ZONES[zoneIndex(last.bpm)][0] : 'No signal';
+    const zoneName = fresh ? ZONES[zoneIndex(last.bpm)][0] : 'sin señal';
     if ($('zone').textContent !== zoneName) $('zone').textContent = zoneName;
 
     viewEnd = viewEnd == null ? last.ts : viewEnd + (last.ts - viewEnd) * lerpK;
     chartDirty = true;
   }
 
-  paintMetrics(1 - Math.exp(-dt * 5));
   chartFrameSkip = !chartFrameSkip;
   if (chartDirty && chartFrameSkip) { drawChart(); chartDirty = false; }
 }
@@ -827,160 +649,6 @@ requestAnimationFrame(animate);
 // --- Gráfica neón (canvas, sin librerías) ---
 const canvas = $('chart');
 const zoneColorCss = () => `rgb(${zoneRgb.map((v) => Math.round(v)).join(',')})`;
-
-// Shape-preserving cubic interpolation: each sample remains on the curve,
-// and flat tangents at local extrema keep actual peaks from overshooting.
-function monotoneTangents(points) {
-  if (points.length < 2) return points.map(() => 0);
-  const slopes = points.slice(1).map((point, i) => {
-    const dx = point.x - points[i].x;
-    return dx > 0 ? (point.y - points[i].y) / dx : 0;
-  });
-  const tangents = points.map((_, i) => {
-    if (i === 0) return slopes[0];
-    if (i === points.length - 1) return slopes[i - 1];
-    return slopes[i - 1] * slopes[i] <= 0 ? 0 : (slopes[i - 1] + slopes[i]) / 2;
-  });
-  for (let i = 0; i < slopes.length; i++) {
-    if (slopes[i] === 0) {
-      tangents[i] = 0; tangents[i + 1] = 0;
-    } else {
-      const ratio = Math.hypot(tangents[i] / slopes[i], tangents[i + 1] / slopes[i]);
-      if (ratio > 3) {
-        tangents[i] *= 3 / ratio;
-        tangents[i + 1] *= 3 / ratio;
-      }
-    }
-  }
-  return tangents;
-}
-
-function curveYAtX(points, tangents, x) {
-  if (!points.length || x < points[0].x || x > points[points.length - 1].x) return null;
-  if (points.length === 1) return points[0].y;
-  let lo = 1, hi = points.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (points[mid].x < x) lo = mid + 1; else hi = mid;
-  }
-  const a = points[lo - 1], b = points[lo], dx = b.x - a.x;
-  if (dx <= 0) return b.y;
-  const t = Math.max(0, Math.min(1, (x - a.x) / dx)), t2 = t * t, t3 = t2 * t;
-  return (2 * t3 - 3 * t2 + 1) * a.y + (t3 - 2 * t2 + t) * dx * tangents[lo - 1] +
-    (-2 * t3 + 3 * t2) * b.y + (t3 - t2) * dx * tangents[lo];
-}
-
-function drawBackgroundLog(ctx, w, h) {
-  if (!liveLog.length) return;
-  const top = w * 0.025, bottom = h - w * 0.13;
-  const lineHeight = Math.max(13, w * 0.031);
-  const capacity = Math.max(1, Math.floor((bottom - top) / lineHeight));
-  const entries = liveLog.slice(-capacity);
-  const spacing = entries.length === capacity ? (bottom - top) / (entries.length + 1) : lineHeight;
-  ctx.save();
-  ctx.filter = `blur(${Math.max(0.6, w * 0.0012)}px)`;
-  ctx.fillStyle = getComputedStyle($('bpm')).color;
-  ctx.font = `500 ${Math.max(8, w * 0.0205)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  ctx.textAlign = 'left'; ctx.shadowBlur = 0;
-  for (let row = 0; row < entries.length; row++) {
-    const position = row / Math.max(1, entries.length - 1);
-    const edgeFade = Math.min(1, 0.5 + position * 5, 0.5 + (1 - position) * 5);
-    ctx.globalAlpha = 0.18 + 0.1 * edgeFade;
-    ctx.fillText(entries[row], w * 0.035, top + (row + 1) * spacing, w * 0.93);
-  }
-  ctx.restore();
-}
-
-// Fixed HR thresholds color every historical reading independently of
-// the current zone. Duplicate stops make each zone boundary explicit.
-function historyZoneGradient(ctx, yMin, yMax, top, bottom, fill = false) {
-  const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-  const add = (offset, zone) => {
-    const alpha = fill ? 0.02 + 0.2 * (1 - offset) : 1;
-    gradient.addColorStop(offset, `rgba(${ZONE_RGB[zone].join(',')},${alpha})`);
-  };
-  add(0, zoneIndex(yMax));
-  for (let zone = ZONES.length - 1; zone > 0; zone--) {
-    const offset = (yMax - ZONE_THRESHOLDS[zone] * maxHr()) / (yMax - yMin);
-    if (offset < 0 || offset > 1) continue;
-    add(offset, zone); add(offset, zone - 1);
-  }
-  add(1, zoneIndex(yMin));
-  return gradient;
-}
-
-function placeHistoryMarker(point, width, height, bounds, obstacles) {
-  const gap = height * 0.2;
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const candidates = [
-    [point.x - width / 2, point.y - height - gap],
-    [point.x - width / 2, point.y + gap],
-    [point.x + gap, point.y - height / 2],
-    [point.x - width - gap, point.y - height / 2],
-    [point.x - width / 2, bounds.top],
-    [point.x - width / 2, bounds.bottom - height],
-    [bounds.left, bounds.top], [bounds.right - width, bounds.top],
-    [bounds.left, bounds.bottom - height], [bounds.right - width, bounds.bottom - height],
-  ];
-  let best = null, bestScore = Infinity;
-  for (const [x, y] of candidates) {
-    const box = { x: clamp(x, bounds.left, bounds.right - width),
-      y: clamp(y, bounds.top, bounds.bottom - height), width, height };
-    let overlap = 0;
-    for (const other of obstacles) {
-      overlap += Math.max(0, Math.min(box.x + width, other.x + other.width) - Math.max(box.x, other.x)) *
-        Math.max(0, Math.min(box.y + height, other.y + other.height) - Math.max(box.y, other.y));
-    }
-    const distance = Math.hypot(box.x + width / 2 - point.x, box.y + height / 2 - point.y);
-    const score = (overlap ? 1e9 + overlap : 0) + distance;
-    if (score < bestScore) { best = box; bestScore = score; }
-  }
-  return best;
-}
-
-function drawHistoryMarkers(ctx, extremes, X, Y, w, plotBottom) {
-  const canvasRect = canvas.getBoundingClientRect();
-  const margin = w * 0.015;
-  // Layout boxes stay steady while the heart and BPM glyphs pulse.
-  const obstacles = [...document.querySelectorAll('.bpm-row, .bpm-meta, .session, .source-status')]
-    .map(element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height)
-    .map(rect => ({ x: rect.left - canvasRect.left - margin, y: rect.top - canvasRect.top - margin,
-      width: rect.width + margin * 2, height: rect.height + margin * 2 }));
-  const bounds = { left: w * 0.02, right: w * 0.98, top: w * 0.02, bottom: plotBottom - w * 0.01 };
-  const titleSize = Math.max(10, w * 0.023), timeSize = Math.max(9, w * 0.019), pad = w * 0.012;
-  ctx.save();
-  for (const { label, sample } of extremes) {
-    const point = { x: X(sample.ts), y: Y(sample.bpm) };
-    const title = `${label} ${sample.bpm}`;
-    const date = new Date(sample.ts);
-    const time = [date.getHours(), date.getMinutes()].map(value => String(value).padStart(2, '0')).join(':');
-    ctx.font = `750 ${titleSize}px system-ui`;
-    const titleWidth = ctx.measureText(title).width;
-    ctx.font = `500 ${timeSize}px ui-monospace, monospace`;
-    const width = Math.max(titleWidth, ctx.measureText(time).width) + pad * 2;
-    const height = titleSize * 1.2 + timeSize * 1.2 + pad * 2;
-    const box = placeHistoryMarker(point, width, height, bounds, obstacles);
-    const color = ZONES[zoneIndex(sample.bpm)][1];
-    const edgeX = Math.max(box.x + pad, Math.min(box.x + width - pad, point.x));
-    const edgeY = Math.max(box.y, Math.min(box.y + height, point.y));
-    ctx.strokeStyle = color; ctx.globalAlpha = 0.4; ctx.lineWidth = 1;
-    ctx.setLineDash([w * 0.004, w * 0.005]);
-    ctx.beginPath(); ctx.moveTo(point.x, point.y); ctx.lineTo(edgeX, edgeY); ctx.stroke();
-    ctx.setLineDash([]); ctx.globalAlpha = 1;
-    ctx.fillStyle = '#050b13e8';
-    ctx.beginPath(); ctx.roundRect(box.x, box.y, width, height, w * 0.008); ctx.fill();
-    ctx.font = `750 ${titleSize}px system-ui`; ctx.textAlign = 'left';
-    ctx.fillStyle = color;
-    ctx.fillText(title, box.x + pad, box.y + pad + titleSize);
-    ctx.font = `500 ${timeSize}px ui-monospace, monospace`; ctx.fillStyle = '#b0c0d3';
-    ctx.fillText(time, box.x + pad, box.y + pad + titleSize * 1.2 + timeSize);
-    ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = w * 0.01;
-    ctx.beginPath(); ctx.arc(point.x, point.y, Math.max(1.5, w * 0.003), 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
-    obstacles.push({ x: box.x - margin, y: box.y - margin, width: width + margin * 2, height: height + margin * 2 });
-  }
-  ctx.restore();
-}
 
 function drawChart() {
   const dpr = window.devicePixelRatio || 1;
@@ -992,243 +660,404 @@ function drawChart() {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  // One background layer spans the whole chart, behind axes and waveform.
-  drawBackgroundLog(ctx, w, h);
   if (samples.length < 2) {
-    ctx.fillStyle = '#95a4b7';
-    ctx.font = `600 ${Math.max(12, w * 0.032)}px system-ui`;
+    ctx.fillStyle = '#8b96a5';
+    ctx.font = `600 ${Math.max(13, w * 0.042)}px system-ui`;
     ctx.textAlign = 'center';
-    ctx.fillText('Waiting for heart rate…', w / 2, h * 0.76);
+    ctx.fillText('Esperando señal del reloj…', w / 2, h / 2);
     return;
   }
+  const padL = w * 0.11, padR = w * 0.13, padT = h * 0.07, padB = h * 0.11;
+  const WINDOW_MS = 10 * 60000;
+  const t1 = Math.max(viewEnd ?? samples[samples.length - 1].ts,
+                      samples[0].ts + 60000);
+  const t0 = Math.max(samples[0].ts, t1 - WINDOW_MS);
+  const yMax = Math.max(maxHr(), sessionMaxBpm + 5);
+  const yMin = 40;
+  const X = (ts) => padL + (w - padL - padR) * (ts - t0) / (t1 - t0);
+  const Y = (bpm) => padT + (h - padT - padB) * (1 - (bpm - yMin) / (yMax - yMin));
 
-  // The plot reaches both edges; axis labels sit inside the chart.
-  const padL = 0, padR = 0, padT = h * 0.14, padB = w * 0.13;
-  const plotW = w - padL - padR, plotH = h - padT - padB;
-  if (plotH <= 0) return;
-  const t1 = Math.max(viewEnd ?? samples[samples.length - 1].ts, samples[0].ts + 60000);
-  const t0 = samples[0].ts;
-  const visible = samples;
-
-  // Labelled, adaptive BPM axis gives resting and exercise sessions equal
-  // room in the hero. All metrics continue to use the original samples.
-  let lowSample = visible[0], highSample = visible[0];
-  for (const sample of visible) {
-    if (sample.bpm < lowSample.bpm) lowSample = sample;
-    if (sample.bpm > highSample.bpm) highSample = sample;
-  }
-  const yMin = Math.max(0, Math.floor(lowSample.bpm / 10) * 10 - 10);
-  const yMax = Math.max(yMin + 40, Math.ceil(highSample.bpm / 10) * 10 + 10);
-  const X = ts => padL + plotW * (ts - t0) / (t1 - t0);
-  const Y = bpm => padT + plotH * (1 - (bpm - yMin) / (yMax - yMin));
-  const yStep = Math.max(10, Math.ceil((yMax - yMin) / 5 / 10) * 10);
-  ctx.font = `500 ${Math.max(10, w * 0.025)}px system-ui`;
-  ctx.textAlign = 'left';
-  ctx.lineWidth = 1;
-  for (let bpm = yMin; bpm <= yMax; bpm += yStep) {
-    const y = Y(bpm);
-    ctx.strokeStyle = 'rgba(149,164,183,0.09)';
-    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-    ctx.fillStyle = '#7d8da2';
-    ctx.fillText(bpm, w * 0.035, y - w * 0.012);
-  }
-  const totalMin = (t1 - t0) / 60000;
-  const tickSteps = [1, 2, 5, 10, 15, 30, 60];
-  const stepMin = tickSteps.find(step => totalMin / step <= 6) ?? Math.ceil(totalMin / 360) * 60;
-  const startMin = 0;
+  ZONES.forEach((z, i) => {
+    const from = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const to = i + 1 < ZONES.length ? ZONE_THRESHOLDS[i + 1] * maxHr() : yMax;
+    if (to <= yMin) return;
+    ctx.fillStyle = z[1] + '14';
+    ctx.fillRect(padL, Y(Math.min(to, yMax)), w - padL - padR,
+                 Y(from) - Y(Math.min(to, yMax)));
+  });
+  ctx.fillStyle = '#8b96a5';
+  ctx.font = `${Math.max(10, w * 0.03)}px system-ui`;
+  ctx.textAlign = 'right';
+  for (let bpm = 60; bpm <= yMax; bpm += 30) ctx.fillText(bpm, padL - 6, Y(bpm) + 4);
   ctx.textAlign = 'center';
+  const totalMin = (t1 - t0) / 60000;
+  const stepMin = totalMin > 30 ? 10 : totalMin > 12 ? 5 : totalMin > 6 ? 2 : 1;
+  const startMin = Math.ceil((t0 - samples[0].ts) / 60000 / stepMin) * stepMin;
   for (let m = startMin; samples[0].ts + m * 60000 <= t1; m += stepMin) {
-    const x = X(samples[0].ts + m * 60000);
-    ctx.strokeStyle = 'rgba(149,164,183,0.05)';
-    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
-    ctx.fillStyle = '#7d8da2';
-    ctx.textAlign = x < w * 0.06 ? 'left' : x > w * 0.94 ? 'right' : 'center';
-    ctx.fillText(m + 'm', Math.max(w * 0.025, Math.min(w * 0.975, x)), h - padB + w * 0.04);
+    ctx.fillText(m + 'm', X(samples[0].ts + m * 60000), h - 6);
   }
 
-  ctx.save();
-  ctx.beginPath(); ctx.rect(padL, padT, plotW, plotH); ctx.clip();
-  const zc = zoneColorCss();
-  const historyStroke = historyZoneGradient(ctx, yMin, yMax, padT, h - padB);
-  const points = visible.map(sample => ({ x: X(sample.ts), y: Y(sample.bpm) }));
-  const tangents = monotoneTangents(points);
+  let start = samples.length - 1;
+  while (start > 0 && samples[start].ts > t0) start--;
+  const visible = samples.slice(start);
+  if (visible.length < 2) return;
+
+  const grad = ctx.createLinearGradient(0, Y(yMax), 0, Y(yMin));
+  ZONES.forEach((z, i) => {
+    const bpmAt = Math.max(yMin, ZONE_THRESHOLDS[i] * maxHr());
+    const stop = Math.min(1, Math.max(0, (yMax - bpmAt) / (yMax - yMin)));
+    grad.addColorStop(stop, z[1]);
+  });
   const tracePath = () => {
     ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i++) {
-      const previous = points[i - 1], point = points[i];
-      const dx = point.x - previous.x;
-      if (dx <= 0) ctx.lineTo(point.x, point.y);
-      else ctx.bezierCurveTo(previous.x + dx / 3, previous.y + tangents[i - 1] * dx / 3,
-        point.x - dx / 3, point.y - tangents[i] * dx / 3, point.x, point.y);
-    }
+    visible.forEach((s, i) => {
+      const x = X(s.ts), y = Y(s.bpm);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
   };
-  tracePath();
-  ctx.lineTo(X(visible[visible.length - 1].ts), h - padB);
-  ctx.lineTo(X(visible[0].ts), h - padB);
-  ctx.closePath();
-  ctx.fillStyle = historyZoneGradient(ctx, yMin, yMax, padT, h - padB, true); ctx.fill();
 
-  // A quiet scan takes eight heartbeats to cross the available history.
-  // Its highlight shares the heart animation's beat, and stops on signal loss.
-  let probePoint = null;
-  if (lastSampleAt && Date.now() - lastSampleAt < 6000) {
-    const scanEnd = Math.min(w - padR, points[points.length - 1].x);
-    if (scanEnd > padL) {
-      const x = padL + (scanEnd - padL) * probePhase;
-      const y = curveYAtX(points, tangents, x);
-      if (y != null) {
-        const beat = Math.exp(-beatPhase * 6);
-        const historicalBpm = yMin + (1 - (y - padT) / plotH) * (yMax - yMin);
-        const probeZone = zoneIndex(historicalBpm);
-        const color = ZONES[probeZone][1];
-        const rgba = alpha => `rgba(${ZONE_RGB[probeZone].join(',')},${alpha})`;
-        probePoint = { x, y, beat, color };
-        ctx.save();
-        const trailWidth = plotW * 0.055;
-        const trail = ctx.createLinearGradient(x - trailWidth, 0, x, 0);
-        trail.addColorStop(0, rgba(0));
-        trail.addColorStop(1, rgba(0.025 + 0.025 * beat));
-        ctx.fillStyle = trail;
-        ctx.fillRect(x - trailWidth, padT, trailWidth, plotH);
-        const beam = ctx.createLinearGradient(0, padT, 0, h - padB);
-        beam.addColorStop(0, rgba(0));
-        beam.addColorStop(Math.max(0, Math.min(1, (y - padT) / plotH)), rgba(0.13 + 0.1 * beat));
-        beam.addColorStop(1, rgba(0));
-        ctx.strokeStyle = beam;
-        ctx.lineWidth = Math.max(0.65, w * 0.0007);
-        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
-        ctx.restore();
-      }
-    }
-  }
+  tracePath();
+  ctx.lineTo(X(visible[visible.length - 1].ts), Y(yMin));
+  ctx.lineTo(X(visible[0].ts), Y(yMin));
+  ctx.closePath();
+  const areaGrad = ctx.createLinearGradient(0, padT, 0, h - padB);
+  const zc = zoneColorCss();
+  areaGrad.addColorStop(0, zc.replace('rgb', 'rgba').replace(')', ',0.34)'));
+  areaGrad.addColorStop(1, zc.replace('rgb', 'rgba').replace(')', ',0)'));
+  ctx.fillStyle = areaGrad;
+  ctx.fill();
 
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   tracePath();
-  ctx.strokeStyle = historyStroke; ctx.globalAlpha = 0.28;
-  ctx.lineWidth = Math.max(10, w * 0.022);
-  ctx.filter = `blur(${w * 0.008}px)`; ctx.shadowBlur = 0; ctx.stroke();
-  tracePath();
-  ctx.filter = 'none';
-  ctx.globalAlpha = 1; ctx.lineWidth = Math.max(2.5, w * 0.006);
+  ctx.strokeStyle = grad;
+  ctx.globalAlpha = 0.38;
+  ctx.lineWidth = Math.max(8, w * 0.032);
+  ctx.shadowColor = zc;
+  ctx.shadowBlur = 26;
   ctx.stroke();
+  ctx.globalAlpha = 1;
   tracePath();
-  ctx.strokeStyle = '#e7f4ff'; ctx.globalAlpha = 0.45;
-  ctx.lineWidth = Math.max(0.8, w * 0.0015); ctx.stroke();
-  if (probePoint) {
-    const { x, y, beat, color } = probePoint;
-    ctx.save();
-    ctx.globalAlpha = 0.1 + 0.08 * beat;
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(x, y, w * (0.006 + 0.003 * beat), 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.6 + 0.25 * beat;
-    ctx.fillStyle = '#fff'; ctx.shadowColor = color; ctx.shadowBlur = w * 0.012;
-    ctx.beginPath(); ctx.arc(x, y, Math.max(1.3, w * 0.0025) * (1 + 0.3 * beat), 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-  }
-  ctx.restore();
+  ctx.lineWidth = Math.max(3, w * 0.01);
+  ctx.shadowBlur = 15;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
 
   const last = visible[visible.length - 1];
   const lx = X(last.ts), ly = Y(last.bpm);
   const pulse = Math.exp(-beatPhase * 6);
-  ctx.strokeStyle = zc; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.45 * pulse;
-  ctx.beginPath(); ctx.arc(lx, ly, w * (0.018 + 0.018 * (1 - pulse)), 0, Math.PI * 2); ctx.stroke();
-  ctx.globalAlpha = 1; ctx.fillStyle = '#fff';
-  ctx.shadowColor = zc; ctx.shadowBlur = w * 0.035;
-  ctx.beginPath(); ctx.arc(lx, ly, w * (0.006 + 0.003 * pulse), 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = zc; ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.55 * pulse;
+  ctx.beginPath(); ctx.arc(lx, ly, 9 + 13 * (1 - pulse), 0, Math.PI * 2); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = zc; ctx.shadowBlur = 20;
+  ctx.beginPath(); ctx.arc(lx, ly, 5.5 + 2.5 * pulse, 0, Math.PI * 2); ctx.fill();
   ctx.shadowBlur = 0;
-  const extremes = highSample.bpm === lowSample.bpm ?
-    [{ label: 'MIN / MAX', sample: highSample }] :
-    [{ label: 'MAX', sample: highSample }, { label: 'MIN', sample: lowSample }];
-  drawHistoryMarkers(ctx, extremes, X, Y, w, h - padB);
 }
 window.addEventListener('resize', () => { chartDirty = true; });
 
-// --- Shared location, orbital map and outdoor-temperature fallback ---
+// --- Ubicación / entorno (mapa) ---
+// El panel solo aparece cuando llegan datos de ubicación recientes; si el
+// puente los desactiva o dejan de llegar, se oculta y la gráfica crece.
 let lastLocationAt = 0;
 let lastEnvAt = 0;
-const orbitMap = new LiveEnvironment.OrbitMap($('map'), state => {
-  $('mapStatus').hidden = state === 'ready';
-  $('mapStatus').textContent = state === 'loading' ? 'Loading map…' : 'Map unavailable';
-});
-const outdoorTemperature = new LiveEnvironment.OutdoorTemperature(reading => {
-  const weather = reading.source === 'weather';
-  setEnvironmentValue('envTemp', Number.isFinite(reading.tempC) ? `${reading.tempC.toFixed(1)} °C` : '—');
-  $('envTempLabel').textContent = weather ? 'Outdoor temp' : reading.source === 'simulator' ? 'Simulated temp' : 'Temperature';
-  $('weatherCredit').hidden = !weather;
-  $('envTemp').title = weather ? (reading.status === 'loading' ? 'Looking up outdoor temperature…' :
-    reading.status === 'unavailable' ? 'Outdoor temperature is unavailable. Retrying shortly.' :
-    'Current outdoor air temperature from Open-Meteo, based on your approximate location.') :
-    reading.source === 'sensor' ? 'Ambient temperature reported by the phone sensor.' : '';
-});
+let leafletMap = null, leafletMarker = null, leafletLoading = false;
+
+function loadLeaflet(cb) {
+  if (window.L) { cb(); return; }
+  if (leafletLoading) { setTimeout(() => loadLeaflet(cb), 300); return; }
+  leafletLoading = true;
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+  document.head.appendChild(css);
+  const js = document.createElement('script');
+  js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+  js.onload = () => { leafletLoading = false; cb(); };
+  js.onerror = () => { leafletLoading = false; /* sin internet: solo texto */ };
+  document.head.appendChild(js);
+}
 
 function showLocation(loc) {
-  lastLocationAt = Number.isFinite(loc.ts) && loc.ts > 0 ? Math.min(Date.now(), loc.ts) : Date.now();
-  const panel = $('envPanel');
-  panel.hidden = false;
-  panel.classList.add('with-location');
-  if ($('chartCaption').parentElement !== panel) panel.appendChild($('chartCaption'));
-  if ($('zones').parentElement !== panel) panel.insertBefore($('zones'), panel.querySelector('.env-stats'));
-  if ($('cards').parentElement !== panel) panel.appendChild($('cards'));
-  $('mapWrap').style.display = '';
-  setEnvironmentValue('envAlt', loc.alt == null ? '—' : Math.round(loc.alt) + ' m');
-  setEnvironmentValue('envSpeed', loc.speed == null ? '—' : (loc.speed * 3.6).toFixed(1) + ' km/h');
-  setEnvironmentValue('envPace', loc.speed != null && loc.speed > 0.5 ? fmtClock(1000 / loc.speed) + ' /km' : '—');
-  orbitMap.setLocation(loc);
-  outdoorTemperature.setLocation(loc);
-  updateLocationFreshness();
+  lastLocationAt = Date.now();
+  lastLatLng = [loc.lat, loc.lon];
+  updateMediaPanel();
+  $('envAlt').textContent = loc.alt == null ? '—' : Math.round(loc.alt) + ' m';
+  $('envSpeed').textContent = loc.speed == null ? '—'
+    : (loc.speed * 3.6).toFixed(1) + ' km/h';
+  $('envPace').textContent = loc.speed != null && loc.speed > 0.5
+    ? fmtClock(1000 / loc.speed) + ' /km' : '—';
+  $('envCoords').textContent =
+    `${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}` +
+    (loc.accuracy != null ? ` · ±${Math.round(loc.accuracy)} m` : '');
+  loadLeaflet(() => {
+    if (!window.L) return;
+    if (!leafletMap) {
+      leafletMap = L.map('map', {
+        zoomControl: false, attributionControl: true,
+        dragging: false, scrollWheelZoom: false, doubleClickZoom: false,
+        touchZoom: false, keyboard: false,
+      }).setView([loc.lat, loc.lon], 16);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap',
+      }).addTo(leafletMap);
+      leafletMarker = L.marker([loc.lat, loc.lon], {
+        icon: L.divIcon({ className: '', html: '<div class="glow-dot"></div>',
+                          iconSize: [18, 18], iconAnchor: [9, 9] }),
+        interactive: false,
+      }).addTo(leafletMap);
+    } else {
+      leafletMarker.setLatLng([loc.lat, loc.lon]);
+      leafletMap.panTo([loc.lat, loc.lon], { animate: true });
+    }
+  });
   chartDirty = true;
 }
 
 function hideLocation() {
-  lastLocationAt = 0; lastEnvAt = 0;
-  orbitMap.clear(); outdoorTemperature.clear();
-  clearEnvironmentValues();
-  if ($('chartCaption').parentElement !== document.querySelector('.hero-panel')) {
-    document.querySelector('.hero-panel').appendChild($('chartCaption'));
-  }
-  if ($('zones').parentElement !== $('liveStage')) $('liveStage').insertBefore($('zones'), $('envPanel'));
-  if ($('cards').parentElement !== $('liveStage')) $('liveStage').appendChild($('cards'));
-  $('envPanel').hidden = true;
-  $('envPanel').classList.remove('with-location');
-  $('mapWrap').classList.remove('has-old-fix');
+  lastLocationAt = 0;
+  lastEnvAt = 0;
+  // El panel solo se oculta si tampoco hay video: con la cámara encendida
+  // el video se queda y solo desaparecen el mapa y los datos de entorno.
+  updateMediaPanel();
   chartDirty = true;
 }
 
 function showEnv(env) {
   lastEnvAt = Date.now();
-  outdoorTemperature.setSensor(env);
-  if ($('envPanel').hidden) {
-    $('envPanel').hidden = false;
-    $('envPanel').classList.remove('with-location');
-    $('mapWrap').style.display = 'none';
-    chartDirty = true;
+  if (env.tempC != null) {
+    $('envTemp').textContent = env.tempC.toFixed(1) + ' °C';
+  }
+  // Temperatura sin ubicación todavía (GPS buscando señal): el panel se
+  // muestra sin mapa para que el dato no se pierda (updateMediaPanel).
+  updateMediaPanel();
+  chartDirty = true;
+}
+
+// --- Panel media: video protagonista, mapa protagonista o miniatura ---
+// Visibilidad: el panel aparece si hay video anunciado, ubicación fresca
+// o temperatura fresca. Sin video se comporta como siempre (mapa de
+// 44cqw o, solo con temperatura, panel sin mapa); con video, el video
+// ocupa esos mismos 44cqw y el mapa (si hay ubicación) queda de
+// miniatura. Solo con video no se muestran stats/coordenadas, para que
+// el panel mida exactamente lo que medía el mapa.
+let lastLatLng = null;
+let mediaLayoutKey = '';
+let videoOn = false;   // la app anunció cámara encendida
+let videoLive = false; // ya llegó el track de video (se está viendo)
+
+function updateMediaPanel() {
+  const hasLocation = !!lastLocationAt;
+  const hasEnv = !!lastEnvAt;
+  const panel = $('envPanel');
+  panel.hidden = !(videoOn || hasLocation || hasEnv);
+  panel.classList.toggle('video-live', videoLive);
+  $('mediaWrap').classList.toggle('video-on', videoOn);
+  $('camVideo').hidden = !videoLive;
+  $('videoConnecting').hidden = !(videoOn && !videoLive);
+  $('videoBadge').hidden = !videoLive;
+  $('map').style.display = hasLocation ? '' : 'none';
+  $('envStats').hidden = !(hasLocation || hasEnv);
+  $('envCoords').hidden = !(hasLocation || hasEnv);
+  // Leaflet necesita enterarse cuando su contenedor cambia de tamaño
+  // (protagonista <-> miniatura, panel que aparece).
+  const key = [panel.hidden, videoOn, hasLocation, hasEnv].join('|');
+  if (key !== mediaLayoutKey) {
+    mediaLayoutKey = key;
+    chartDirty = true; // el alto disponible para la gráfica cambió
+    if (leafletMap && hasLocation && !panel.hidden) {
+      setTimeout(() => {
+        leafletMap.invalidateSize();
+        if (lastLatLng) leafletMap.panTo(lastLatLng, { animate: false });
+      }, 60);
+    }
   }
 }
 
-function updateLocationFreshness() {
-  if (!lastLocationAt) return;
-  const seconds = Math.max(0, Math.floor((Date.now() - lastLocationAt) / 1000));
-  $('mapWrap').classList.toggle('has-old-fix', seconds >= 30);
+// --- Video en vivo WebRTC (viewer recvonly) ---
+// La app anuncia {type:"video",state:"on"} y este viewer manda "hello";
+// el puente responde con una offer, aquí se contesta "answer" y ambos
+// intercambian candidatos ICE. Señalización por el mismo WebSocket con
+// relay dirigido del servidor; el media va peer-to-peer (solo video,
+// sin audio: el elemento va muted y no se pide track de audio).
+const viewerId = (window.crypto && crypto.randomUUID)
+  ? crypto.randomUUID()
+  : 'v-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+const RTC_CONFIG = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const VIDEO_MAX_RETRIES = 5;
+let peerConnection = null;
+let pcGeneration = 0;        // invalida callbacks de PCs ya cerradas
+let pendingIce = [];         // candidatos que llegaron antes de la offer
+let videoRetries = 0;
+let videoRetryTimer = null;
+let videoOfferTimer = null;
+
+function sendWebrtc(kind, extra) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(Object.assign({
+    type: 'webrtc', from: 'viewer', to: 'bridge', viewerId, kind,
+  }, extra || {})));
 }
 
-function refreshEnvironment() {
-  const now = Date.now();
-  const phoneQuiet = !lastSampleAt || now - lastSampleAt >= 60000;
-  if (lastLocationAt && now - lastLocationAt >= 60000 && phoneQuiet) {
-    hideLocation();
-  } else if (lastLocationAt) {
-    // A stationary phone can keep streaming HR without a new GPS fix.
-    // This keeps weather and orbit active without changing the last fix.
-    outdoorTemperature.keepAlive();
-    updateLocationFreshness();
-  }
-  outdoorTemperature.tick();
-  if (lastEnvAt && now - lastEnvAt > 120000) {
-    lastEnvAt = 0;
-    if (!lastLocationAt) $('envPanel').hidden = true;
+function sendVideoHello() {
+  sendWebrtc('hello');
+  // Si el puente no responde con offer (hello perdido, puente caído sin
+  // avisar), reintentar con backoff en vez de quedarse en «Conectando…».
+  clearTimeout(videoOfferTimer);
+  if (videoOn && !videoLive) {
+    videoOfferTimer = setTimeout(() => scheduleVideoRetry(), 8000);
   }
 }
+
+function scheduleVideoRetry() {
+  if (!videoOn || videoLive || videoRetryTimer) return;
+  if (videoRetries >= VIDEO_MAX_RETRIES) return; // sin loops infinitos
+  const delay = Math.min(15000, 1000 * 2 ** videoRetries);
+  videoRetries++;
+  videoRetryTimer = setTimeout(() => {
+    videoRetryTimer = null;
+    if (!videoOn || videoLive) return;
+    closePeerConnection();
+    sendVideoHello();
+  }, delay);
+}
+
+function closePeerConnection() {
+  pcGeneration++;
+  clearTimeout(videoOfferTimer);
+  if (peerConnection) {
+    peerConnection.onicecandidate = null;
+    peerConnection.ontrack = null;
+    peerConnection.oniceconnectionstatechange = null;
+    peerConnection.onconnectionstatechange = null;
+    try { peerConnection.close(); } catch { /* ya cerrada */ }
+    peerConnection = null;
+  }
+  pendingIce = [];
+  if (videoLive) {
+    videoLive = false;
+    const video = $('camVideo');
+    video.pause();
+    video.srcObject = null;
+  }
+  updateMediaPanel();
+}
+
+function handleVideoState(msg) {
+  if (msg.state === 'on') {
+    videoOn = true;
+    videoRetries = 0;
+    updateMediaPanel();
+    sendVideoHello();
+  } else if (msg.state === 'off') {
+    if (!videoOn && !videoLive) return; // estado inicial, nada que cerrar
+    videoOn = false;
+    clearTimeout(videoRetryTimer); videoRetryTimer = null;
+    closePeerConnection(); // vuelve al mapa si la ubicación sigue fresca
+  }
+}
+
+async function handleOffer(sdp) {
+  // Offer nueva (hello repetido, reconexión): se reemplaza la PC anterior.
+  // Los candidatos que llegaron antes que la offer se conservan.
+  const queuedBefore = pendingIce;
+  closePeerConnection();
+  pendingIce = queuedBefore;
+  const gen = ++pcGeneration;
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  peerConnection = pc;
+  pc.ontrack = (ev) => {
+    if (gen !== pcGeneration) return;
+    const video = $('camVideo');
+    video.srcObject = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+    video.play().catch(() => { /* autoplay muted: no debería fallar */ });
+    if (!videoLive) {
+      videoLive = true;
+      videoRetries = 0;
+      clearTimeout(videoOfferTimer);
+      updateMediaPanel();
+    }
+    ev.track.onended = () => {
+      if (gen !== pcGeneration) return;
+      videoLive = false;
+      updateMediaPanel();
+      scheduleVideoRetry();
+    };
+  };
+  pc.onicecandidate = (ev) => {
+    if (gen !== pcGeneration || !ev.candidate) return;
+    sendWebrtc('ice', { candidate: {
+      candidate: ev.candidate.candidate,
+      sdpMid: ev.candidate.sdpMid,
+      sdpMLineIndex: ev.candidate.sdpMLineIndex,
+    } });
+  };
+  pc.oniceconnectionstatechange = () => {
+    if (gen !== pcGeneration) return;
+    if (pc.iceConnectionState === 'failed') {
+      videoLive = false; updateMediaPanel();
+      scheduleVideoRetry();
+    } else if (pc.iceConnectionState === 'disconnected') {
+      // A veces se recupera solo: dar unos segundos antes de renegociar.
+      setTimeout(() => {
+        if (gen !== pcGeneration) return;
+        if (pc.iceConnectionState === 'disconnected' ||
+            pc.iceConnectionState === 'failed') {
+          videoLive = false; updateMediaPanel();
+          scheduleVideoRetry();
+        }
+      }, 3000);
+    }
+  };
+  try {
+    // Solo recepción de video; antes de contestar para que la answer
+    // declare la m-line como recvonly.
+    try { pc.addTransceiver('video', { direction: 'recvonly' }); } catch { /* la offer manda */ }
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    if (gen !== pcGeneration) return;
+    const queued = pendingIce; pendingIce = [];
+    for (const c of queued) {
+      try { await pc.addIceCandidate(c); } catch { /* candidato caduco */ }
+    }
+    const answer = await pc.createAnswer();
+    if (gen !== pcGeneration) return;
+    await pc.setLocalDescription(answer);
+    if (gen !== pcGeneration) return;
+    sendWebrtc('answer', { sdp: pc.localDescription.sdp });
+  } catch {
+    if (gen !== pcGeneration) return;
+    scheduleVideoRetry();
+  }
+}
+
+function handleWebrtc(msg) {
+  if (msg.viewerId !== viewerId) return; // señalización de otro viewer
+  if (msg.kind === 'offer' && typeof msg.sdp === 'string') {
+    handleOffer(msg.sdp);
+  } else if (msg.kind === 'ice' && msg.candidate) {
+    const c = msg.candidate.candidate
+      ? { candidate: msg.candidate.candidate,
+          sdpMid: msg.candidate.sdpMid,
+          sdpMLineIndex: msg.candidate.sdpMLineIndex }
+      : null; // candidato vacío = fin de candidatos
+    if (peerConnection && peerConnection.remoteDescription) {
+      peerConnection.addIceCandidate(c).catch(() => { /* caduco */ });
+    } else {
+      pendingIce.push(c);
+    }
+  } else if (msg.kind === 'bye') {
+    if (!videoOn && !videoLive) return;
+    videoOn = false;
+    clearTimeout(videoRetryTimer); videoRetryTimer = null;
+    closePeerConnection(); // vuelve al mapa si la ubicación sigue fresca
+  }
+}
+
+// Avisar al puente al cerrar la pestaña para que libere su PeerConnection.
+window.addEventListener('beforeunload', () => {
+  if (videoOn) sendWebrtc('bye');
+});
 
 // --- WebSocket con reconexión automática ---
 let ws = null, retryMs = 1000;
@@ -1237,47 +1066,42 @@ function connect() {
   ws = new WebSocket(`${proto}//${location.host}`);
   ws.onopen = () => {
     retryMs = 1000;
-    appendLiveLog('SOCKET  Connected to server');
+    // Registrar este viewer ante el puente de video (si la cámara está
+    // apagada el servidor descarta el hello; al encenderse llega el
+    // anuncio video "on" y se manda otro).
+    sendVideoHello();
   };
   ws.onmessage = (ev) => {
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'history') {
       samples = []; engine.reset(); sessionMaxBpm = 0;
-      document.querySelectorAll('.zrow').forEach((row) => row.classList.remove('active'));
-      shownBpm = null; viewEnd = null; lastSampleAt = 0; probePhase = 0;
-      Object.values(metricAnimation).forEach(state => {
-        state.effects.forEach(effect => effect.cancel());
-        state.shown = null; state.target = null; state.flashText = null; state.effects = [];
-      });
+      shownBpm = null; viewEnd = null;
       msg.samples.forEach((s) => addSample(s, { fromHistory: true }));
-      liveLog.length = 0;
-      const logStart = Math.max(0, msg.samples.length - MAX_LIVE_LOG_LINES + 1);
-      for (let i = logStart; i < msg.samples.length; i++) {
-        appendSampleLog(msg.samples[i], msg.samples[i - 1]);
-      }
-      appendLiveLog(`HISTORY  ${msg.samples.length} samples loaded`);
       const last = samples[samples.length - 1];
-      logSignalLive = !!last;
       if (last) {
         simulated = last.source === 'simulator';
-        lastSampleAt = Number.isFinite(last.ts) ? Math.min(Date.now(), last.ts) : Date.now();
+        lastSampleAt = Date.now();
+        renderStats();
       }
-      renderStats();
-      refreshSignalStatus();
       chartDirty = true;
     } else if (msg.type === 'hr') {
       addSample(msg);
     } else if (msg.type === 'location') {
       if (msg.state === 'off') hideLocation();
       else if (Number.isFinite(msg.lat) && Number.isFinite(msg.lon) &&
-               (Date.now() - (msg.ts || 0) < 60000 || (lastSampleAt && Date.now() - lastSampleAt < 30000))) showLocation(msg);
+               Date.now() - (msg.ts || 0) < 60000) showLocation(msg);
     } else if (msg.type === 'env') {
       if (Date.now() - (msg.ts || 0) < 120000) showEnv(msg);
+    } else if (msg.type === 'video') {
+      handleVideoState(msg);
+    } else if (msg.type === 'webrtc') {
+      handleWebrtc(msg);
     }
   };
   ws.onclose = () => {
-    appendLiveLog('SOCKET  Disconnected; reconnecting');
-    logSignalLive = false;
+    // Sin señalización no hay renegociación posible: cerrar el video y
+    // al reabrir el WS se manda hello de nuevo (videoOn se conserva).
+    closePeerConnection();
     setTimeout(connect, retryMs);
     retryMs = Math.min(15000, retryMs * 2);
   };
@@ -1285,23 +1109,20 @@ function connect() {
 }
 connect();
 
-// Preserve source and freshness information without a LIVE badge.
-function refreshSignalStatus() {
-  const fresh = !!lastSampleAt && Date.now() - lastSampleAt < 6000;
-  if (!fresh && logSignalLive) {
-    appendLiveLog('SIGNAL  No recent heart rate samples');
-    logSignalLive = false;
-  }
-  $('liveStage').classList.toggle('is-stale', !fresh);
-  const status = $('sourceStatus');
-  status.hidden = fresh && !simulated;
-  status.classList.toggle('sim', fresh && simulated);
-  status.textContent = fresh && simulated ? 'SIMULATED' : 'No signal';
-}
-refreshSignalStatus();
+// Badge LIVE pulsante solo con señal fresca; sin señal se apaga (gris).
+// La ubicación se oculta si deja de llegar por más de 60 s.
 setInterval(() => {
-  refreshSignalStatus();
-  refreshEnvironment();
+  const badge = $('liveBadge');
+  const fresh = lastSampleAt && Date.now() - lastSampleAt < 6000;
+  badge.classList.toggle('stale', !fresh);
+  badge.classList.toggle('sim', !!fresh && simulated);
+  $('liveText').textContent = fresh && simulated ? 'SIMULADO' : 'EN VIVO';
+  if (lastLocationAt && Date.now() - lastLocationAt > 60000) hideLocation();
+  if (lastEnvAt && Date.now() - lastEnvAt > 120000) {
+    $('envTemp').textContent = '—';
+    lastEnvAt = 0;
+    updateMediaPanel();
+  }
 }, 1000);
 </script>
 </body>
