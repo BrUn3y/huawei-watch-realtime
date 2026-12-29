@@ -15,7 +15,7 @@ import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.gl.render.filters.object.ImageObjectFilterRender
 import com.pedro.encoder.input.sources.audio.SilenceAudioSource
 import com.pedro.library.rtmp.RtmpStream
-import com.pedro.library.util.sources.video.Camera2Source
+import com.pedro.encoder.input.sources.video.Camera2Source
 import kotlin.math.roundToInt
 
 /**
