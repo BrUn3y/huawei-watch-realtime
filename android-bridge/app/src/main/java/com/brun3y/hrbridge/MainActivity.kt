@@ -1,58 +1,110 @@
 package com.brun3y.hrbridge
 
 import android.Manifest
+import android.animation.ArgbEvaluator
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * UI: URL del servidor, Iniciar/Detener, BPM y zona en grande, estado,
- * métricas de la sesión calculadas del stream de BPM (ver Metrics.kt) y
- * ajustes personales que alimentan esas métricas. El trabajo vive en
+ * UI estilo dashboard neón: BPM gigante que late con color de zona, gráfica
+ * en vivo, tarjetas de métricas oscuras, barras de tiempo en zona, URL del
+ * servidor, Iniciar/Detener y ajustes personales. El trabajo vive en
  * BridgeService; esta actividad pide permisos, arranca/detiene el servicio,
  * guarda el perfil y refleja BridgeState (~1 vez/s, al ritmo de las
- * muestras).
+ * muestras). El historial de la gráfica se acumula aquí desde el BPM
+ * publicado, sin tocar el servicio ni el motor de métricas.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var etUrl: EditText
     private lateinit var btnToggle: Button
+    private lateinit var bpmRow: LinearLayout
+    private lateinit var ivHeart: ImageView
     private lateinit var tvBpm: TextView
     private lateinit var tvZone: TextView
+    private lateinit var tvPctMax: TextView
     private lateinit var tvStatus: TextView
     private lateinit var tvSent: TextView
+    private lateinit var hrChart: HrChartView
     private lateinit var etAge: EditText
     private lateinit var etWeight: EditText
     private lateinit var spSex: Spinner
     private lateinit var etRestHr: EditText
     private lateinit var etMaxHr: EditText
+    private lateinit var swShareLocation: Switch
+    private lateinit var tvLocationStatus: TextView
+    private var syncingLocationSwitch = false
+
+    // Solo existen en layout-land (modo horizontal estilo dashboard); en
+    // vertical son null y todo su uso va protegido.
+    private var gaugeView: GaugeView? = null
+    private var tvTrend: TextView? = null
+    private var tvElapsed: TextView? = null
 
     private val metricValueViews = mutableListOf<TextView>()
+    private val zoneBarFills = mutableListOf<View>()
+    private val zoneTimeViews = mutableListOf<TextView>()
     private var loadingSettings = false
+
+    // Historial para la gráfica: vive en BridgeState para sobrevivir la
+    // recreación al girar el celular sin vaciar la gráfica ni la sesión.
+    private val history: MutableList<Pair<Long, Int>>
+        get() = BridgeState.chartHistory
+    private var lastHistoryTs = 0L
+    private var prevRunning = false
+    private var prevCount = 0
+
+    // Color de zona vigente y su transición suave; latido del BPM.
+    private var currentColor: Int = Color.parseColor(ZONE_COLORS[2])
+    private var colorAnimator: ValueAnimator? = null
+    private var beatAnimator: ObjectAnimator? = null
+    private var beatingBpm: Int? = null
+
+    // Escáner QR: el dashboard muestra la URL del servidor en un código y
+    // aquí se lee para no teclear la IP a mano.
+    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
+        val contents = result?.contents
+        if (contents != null) applyScannedUrl(contents)
+        // contents == null: el usuario canceló; no hay nada que avisar.
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,21 +112,38 @@ class MainActivity : AppCompatActivity() {
 
         etUrl = findViewById(R.id.etUrl)
         btnToggle = findViewById(R.id.btnToggle)
+        bpmRow = findViewById(R.id.bpmRow)
+        ivHeart = findViewById(R.id.ivHeart)
         tvBpm = findViewById(R.id.tvBpm)
         tvZone = findViewById(R.id.tvZone)
+        tvPctMax = findViewById(R.id.tvPctMax)
         tvStatus = findViewById(R.id.tvStatus)
         tvSent = findViewById(R.id.tvSent)
+        hrChart = findViewById(R.id.hrChart)
         etAge = findViewById(R.id.etAge)
         etWeight = findViewById(R.id.etWeight)
         spSex = findViewById(R.id.spSex)
         etRestHr = findViewById(R.id.etRestHr)
         etMaxHr = findViewById(R.id.etMaxHr)
+        gaugeView = findViewById(R.id.gaugeView)
+        tvTrend = findViewById(R.id.tvTrend)
+        tvElapsed = findViewById(R.id.tvElapsed)
+        swShareLocation = findViewById(R.id.swShareLocation)
+        tvLocationStatus = findViewById(R.id.tvLocationStatus)
+
+        // Reenganche tras girar: si el puente ya corría, no tratarlo como
+        // sesión nueva (eso vaciaría el historial compartido).
+        prevRunning = BridgeState.running
+        prevCount = BridgeState.metrics?.count ?: 0
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         etUrl.setText(prefs.getString(KEY_URL, ""))
 
-        buildMetricRows()
+        buildMetricCards()
+        buildZoneBars()
         setupSettings()
+        setupLocationSwitch()
+        applyZoneColor(currentColor)
 
         btnToggle.setOnClickListener {
             if (BridgeState.running) {
@@ -89,6 +158,10 @@ class MainActivity : AppCompatActivity() {
             requestBatteryExemption()
         }
 
+        findViewById<Button>(R.id.btnScanQr).setOnClickListener {
+            scanQrIfPermitted()
+        }
+
         refresh()
     }
 
@@ -100,46 +173,177 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         BridgeState.listener = null
+        stopBeat()
+        colorAnimator?.cancel()
         super.onPause()
     }
 
     // ------------------------------------------------------------- Métricas
 
-    /** Filas etiqueta/valor; el orden debe coincidir con [metricValues]. */
-    private fun buildMetricRows() {
+    /**
+     * Tarjetas de métricas en 2 columnas, estilo dashboard (etiqueta pequeña
+     * en mayúsculas, valor grande). El orden debe coincidir con
+     * [metricValues]. El tiempo en zona va aparte, en barras.
+     */
+    private fun buildMetricCards() {
         val container = findViewById<LinearLayout>(R.id.metricsContainer)
+        if (resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
+        ) {
+            buildMetricStrip(container)
+            return
+        }
         val labels = listOf(
             "Duración", "% FC máxima", "% reserva cardíaca",
             "Promedio (bpm)", "Mínima (bpm)", "Máxima (bpm)",
             "TRIMP Edwards", "TRIMP Banister",
             "Calorías estimadas (kcal)", "kcal/min actual",
             "Deriva cardíaca", "Recuperación 60 s (HRR60)",
-            "FC reposo de sesión (bpm)",
-            "Tiempo Z1 suave", "Tiempo Z2 base", "Tiempo Z3 aeróbico",
-            "Tiempo Z4 umbral", "Tiempo Z5 máximo"
+            "FC reposo de sesión (bpm)"
         )
-        for (label in labels) {
+        val gap = dp(10)
+        labels.chunked(2).forEach { pair ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 6, 0, 6)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
             }
-            row.addView(TextView(this).apply {
-                text = label
-                textSize = 15f
+            pair.forEachIndexed { index, label ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.bg_card)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { if (index == 0 && pair.size == 2) marginEnd = gap }
+                }
+                card.addView(TextView(this).apply {
+                    text = label
+                    setTextAppearance(R.style.MetricLabel)
+                })
+                val value = TextView(this).apply {
+                    text = "—"
+                    setTextAppearance(R.style.MetricValue)
+                }
+                card.addView(value)
+                row.addView(card)
+                metricValueViews.add(value)
+            }
+            if (pair.size == 1) {
+                // Hueco para que la última tarjeta no se estire a todo el ancho.
+                row.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    ).apply { marginStart = gap }
+                })
+            }
+            container.addView(row)
+        }
+    }
+
+    /**
+     * Franja compacta de métricas del modo horizontal, como la fila de
+     * tarjetas del dashboard web: las 13 métricas en una sola fila de
+     * celdas (valor grande, etiqueta corta debajo). El orden coincide con
+     * [metricValues], igual que las tarjetas verticales.
+     */
+    private fun buildMetricStrip(container: LinearLayout) {
+        val labels = listOf(
+            "Duración", "% FC máx", "% reserva", "Promedio", "Mínima",
+            "Máxima", "Edwards", "Banister", "kcal", "kcal/min", "Deriva",
+            "HRR60", "Reposo"
+        )
+        labels.forEach { label ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(2), 0, dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
                 )
-            })
+            }
             val value = TextView(this).apply {
                 text = "—"
-                textSize = 15f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                textSize = 14f
+                setTextColor(
+                    ContextCompat.getColor(this@MainActivity, R.color.text_primary)
+                )
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
             }
-            row.addView(value)
-            container.addView(row)
+            cell.addView(value)
+            cell.addView(TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                letterSpacing = 0.05f
+                textSize = 9f
+                isAllCaps = true
+                setTextColor(
+                    ContextCompat.getColor(this@MainActivity, R.color.text_muted)
+                )
+            })
+            container.addView(cell)
             metricValueViews.add(value)
         }
     }
+
+    /** Barras de tiempo en zona Z1–Z5 con el color de cada zona. */
+    private fun buildZoneBars() {
+        val container = findViewById<LinearLayout>(R.id.zonesContainer)
+        ZONE_NAMES.forEachIndexed { i, name ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { if (i > 0) topMargin = dp(10) }
+            }
+            row.addView(TextView(this).apply {
+                text = name
+                textSize = 12f
+                setTextColor(Color.parseColor(ZONE_COLORS[i]))
+                layoutParams = LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.WRAP_CONTENT)
+            })
+            // Pista oscura con relleno de color; el ancho lo manda el peso.
+            val track = FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(ContextCompat.getColor(this@MainActivity, R.color.panel_edge))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(8), 1f)
+            }
+            val fill = View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(Color.parseColor(ZONE_COLORS[i]))
+                }
+                layoutParams = FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            track.addView(fill)
+            row.addView(track)
+            val time = TextView(this).apply {
+                text = "00:00"
+                textSize = 12f
+                gravity = Gravity.END
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+                layoutParams = LinearLayout.LayoutParams(dp(52), LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+            row.addView(time)
+            container.addView(row)
+            zoneBarFills.add(fill)
+            zoneTimeViews.add(time)
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     private fun metricValues(m: MetricsSnapshot?): List<String> {
         if (m == null || m.count == 0) return List(metricValueViews.size) { "—" }
@@ -166,12 +370,7 @@ class MainActivity : AppCompatActivity() {
             num(m.kcalPerMin, 1),
             drift,
             hrr,
-            int(m.restSessionBpm),
-            fmtClock(m.zoneSeconds[0]),
-            fmtClock(m.zoneSeconds[1]),
-            fmtClock(m.zoneSeconds[2]),
-            fmtClock(m.zoneSeconds[3]),
-            fmtClock(m.zoneSeconds[4])
+            int(m.restSessionBpm)
         )
     }
 
@@ -186,29 +385,179 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         btnToggle.setText(if (BridgeState.running) R.string.btn_stop else R.string.btn_start)
-        tvBpm.text = BridgeState.bpm?.toString() ?: "--"
+        val bpm = BridgeState.bpm
+        tvBpm.text = bpm?.toString() ?: "--"
         tvStatus.text = BridgeState.status
         tvSent.text = getString(R.string.sent_format, BridgeState.sentCount)
 
         val m = BridgeState.metrics
         val zi = m?.zoneIndex
-        if (zi != null && BridgeState.bpm != null) {
+        if (zi != null && bpm != null) {
             tvZone.text = ZONE_NAMES[zi]
-            tvZone.setTextColor(Color.parseColor(ZONE_COLORS[zi]))
-            tvBpm.setTextColor(Color.parseColor(ZONE_COLORS[zi]))
+            transitionZoneColor(Color.parseColor(ZONE_COLORS[zi]))
         } else {
-            tvZone.text = ""
+            tvZone.text = getString(R.string.zone_none)
         }
+        tvPctMax.text = m?.pctMax?.let {
+            getString(R.string.pct_max_format, it.roundToInt().toString())
+        } ?: ""
+
+        updateHistory(bpm, m)
+        hrChart.setData(history, currentColor)
+        updateBeat(bpm)
+
+        // Solo horizontal (null en vertical): gauge, tendencia y sesión.
+        gaugeView?.setData(m?.pctMax, currentColor)
+        tvElapsed?.text = getString(
+            R.string.elapsed_format, fmtClock(m?.durationSec ?: 0.0)
+        )
+        updateTrend(m)
+
         val values = metricValues(m)
         metricValueViews.forEachIndexed { i, view -> view.text = values[i] }
+        updateZoneBars(m)
+        refreshLocationStatus()
+    }
+
+    /** Acumula el BPM publicado para la gráfica; limpia al iniciar sesión. */
+    private fun updateHistory(bpm: Int?, m: MetricsSnapshot?) {
+        val count = m?.count ?: 0
+        if ((BridgeState.running && !prevRunning) || count < prevCount) {
+            history.clear()
+            lastHistoryTs = 0L
+        }
+        prevRunning = BridgeState.running
+        prevCount = count
+        if (bpm == null || !BridgeState.running) return
+        val now = System.currentTimeMillis()
+        if (now - lastHistoryTs < 800L) return
+        lastHistoryTs = now
+        history.add(now to bpm)
+        val cutoff = now - HrChartView.WINDOW_MS - 60_000L
+        while (history.isNotEmpty() && history.first().first < cutoff) {
+            history.removeAt(0)
+        }
+    }
+
+    /**
+     * Tendencia vs hace 60 s, igual que el dashboard web: ▲ rojo si sube,
+     * ▼ verde si baja. Solo horizontal; sin 65 s de sesión no se muestra.
+     */
+    private fun updateTrend(m: MetricsSnapshot?) {
+        val view = tvTrend ?: return
+        val last = history.lastOrNull()
+        if (last == null || (m?.durationSec ?: 0.0) < 65.0) {
+            view.text = ""
+            return
+        }
+        val targetTs = last.first - 60_000L
+        // Primera muestra de hace ~60 s; si hay un hueco grande (pantalla
+        // apagada), la comparación no vale y se oculta.
+        val past = history.firstOrNull { it.first >= targetTs }
+        if (past == null || past.first > targetTs + 20_000L) {
+            view.text = ""
+            return
+        }
+        val delta = last.second - past.second
+        view.text = when {
+            delta > 0 -> "▲ +$delta bpm / min"
+            delta < 0 -> "▼ $delta bpm / min"
+            else -> "— 0 bpm / min"
+        }
+        view.setTextColor(
+            Color.parseColor(
+                when {
+                    delta > 0 -> ZONE_COLORS[4]
+                    delta < 0 -> ZONE_COLORS[2]
+                    else -> "#8b96a5"
+                }
+            )
+        )
+    }
+
+    private fun updateZoneBars(m: MetricsSnapshot?) {
+        val seconds = m?.zoneSeconds ?: List(5) { 0.0 }
+        val total = seconds.sum()
+        seconds.forEachIndexed { i, sec ->
+            zoneTimeViews[i].text = fmtClock(sec)
+            val fill = zoneBarFills[i]
+            fill.post {
+                val trackWidth = (fill.parent as? View)?.width ?: 0
+                val fraction = if (total > 0) (sec / total).toFloat() else 0f
+                val params = fill.layoutParams
+                params.width = (trackWidth * fraction).toInt()
+                fill.layoutParams = params
+            }
+        }
+    }
+
+    // ------------------------------------------- Color de zona y latido
+
+    /** Tiñe BPM, corazón, píldora de zona y botón con el color de zona. */
+    private fun applyZoneColor(color: Int) {
+        currentColor = color
+        tvBpm.setTextColor(color)
+        tvBpm.setShadowLayer(dp(18).toFloat(), 0f, 0f, color)
+        ivHeart.imageTintList = ColorStateList.valueOf(color)
+        tvZone.backgroundTintList = ColorStateList.valueOf(color)
+        btnToggle.backgroundTintList = ColorStateList.valueOf(color)
+        gaugeView?.setColor(color)
+        hrChart.setData(history, color)
+    }
+
+    private fun transitionZoneColor(target: Int) {
+        if (target == currentColor) return
+        colorAnimator?.cancel()
+        colorAnimator = ValueAnimator.ofObject(ArgbEvaluator(), currentColor, target).apply {
+            duration = 600L
+            addUpdateListener { applyZoneColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    /** Pulso de escala sincronizado al BPM; sin señal, sin latido. */
+    private fun updateBeat(bpm: Int?) {
+        if (bpm == null || bpm <= 0) {
+            stopBeat()
+            return
+        }
+        val current = beatingBpm
+        if (current != null && kotlin.math.abs(current - bpm) < 3 &&
+            beatAnimator?.isRunning == true
+        ) {
+            return
+        }
+        stopBeat()
+        beatingBpm = bpm
+        val beatMs = (60_000L / bpm).coerceIn(300L, 1500L)
+        beatAnimator = ObjectAnimator.ofFloat(bpmRow, View.SCALE_X, 1f, 1.06f, 1f).apply {
+            duration = beatMs
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val scale = it.animatedValue as Float
+                bpmRow.scaleY = scale
+            }
+            start()
+        }
+    }
+
+    private fun stopBeat() {
+        beatAnimator?.cancel()
+        beatAnimator = null
+        beatingBpm = null
+        if (::bpmRow.isInitialized) {
+            bpmRow.scaleX = 1f
+            bpmRow.scaleY = 1f
+        }
     }
 
     // -------------------------------------------------------------- Ajustes
 
     private fun setupSettings() {
         spSex.adapter = ArrayAdapter.createFromResource(
-            this, R.array.sex_options, android.R.layout.simple_spinner_item
-        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            this, R.array.sex_options, R.layout.spinner_item
+        ).also { it.setDropDownViewResource(R.layout.spinner_dropdown) }
 
         loadingSettings = true
         val profile = ProfilePrefs.load(this)
@@ -259,6 +608,149 @@ class MainActivity : AppCompatActivity() {
         BridgeState.profileVersion++
     }
 
+    // --------------------------------------- Compartir ubicación/temperatura
+
+    /**
+     * Interruptor de ubicación (apagado por defecto). Al encenderlo se pide
+     * el permiso de ubicación si falta; si Bruney lo niega, el interruptor
+     * vuelve a apagado y no se comparte nada. El estado se guarda y, si el
+     * puente está corriendo, se aplica al momento (el mapa aparece o se
+     * oculta sin reiniciar la sesión).
+     */
+    private fun setupLocationSwitch() {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean(BridgeService.KEY_SHARE_LOCATION, false)
+        BridgeState.shareLocation = enabled
+        syncingLocationSwitch = true
+        swShareLocation.isChecked = enabled
+        syncingLocationSwitch = false
+        swShareLocation.setOnCheckedChangeListener { _, isChecked ->
+            if (syncingLocationSwitch) return@setOnCheckedChangeListener
+            if (isChecked && !hasLocationPermission()) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ),
+                    REQ_LOCATION
+                )
+                return@setOnCheckedChangeListener
+            }
+            applyShareLocation(isChecked)
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private fun applyShareLocation(enabled: Boolean) {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(BridgeService.KEY_SHARE_LOCATION, enabled).apply()
+        BridgeState.shareLocation = enabled
+        if (BridgeState.running) {
+            val intent = Intent(this, BridgeService::class.java)
+                .setAction(BridgeService.ACTION_SET_LOCATION)
+                .putExtra(BridgeService.EXTRA_SHARE_LOCATION, enabled)
+            ContextCompat.startForegroundService(this, intent)
+        }
+        refresh()
+    }
+
+    private fun refreshLocationStatus() {
+        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(BridgeService.KEY_SHARE_LOCATION, false)
+        if (swShareLocation.isChecked != enabled) {
+            syncingLocationSwitch = true
+            swShareLocation.isChecked = enabled
+            syncingLocationSwitch = false
+        }
+        tvLocationStatus.text = when {
+            !enabled -> getString(R.string.location_status_off)
+            BridgeState.locationStatus != null -> BridgeState.locationStatus
+            BridgeState.running -> getString(R.string.location_status_waiting)
+            else -> "Ubicación activada: se compartirá al iniciar el puente"
+        }
+    }
+
+    // ---------------------------------------------------------- Escaneo QR
+
+    private fun scanQrIfPermitted() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA
+            )
+            return
+        }
+        launchQrScanner()
+    }
+
+    private fun launchQrScanner() {
+        val options = ScanOptions()
+            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            .setPrompt(getString(R.string.qr_prompt))
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+        qrLauncher.launch(options)
+    }
+
+    /**
+     * Aplica la URL leída del QR igual que si se hubiera tecleado: rellena
+     * el campo y la guarda. Si el puente está corriendo, el servicio sigue
+     * con la URL anterior hasta reiniciar, igual que al editarla a mano
+     * (la URL solo se lee al arrancar el servicio).
+     */
+    private fun applyScannedUrl(contents: String) {
+        val url = contents.trim()
+        if (!isPlausibleServerUrl(url)) {
+            Toast.makeText(this, R.string.qr_invalid, Toast.LENGTH_LONG).show()
+            return
+        }
+        etUrl.setText(url)
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_URL, url).apply()
+        val message = if (BridgeState.running) {
+            getString(R.string.qr_saved_running_format, url)
+        } else {
+            getString(R.string.qr_saved_format, url)
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Misma aceptación que BridgeService.normalizeUrl (ws/wss/http/https o
+     * solo el host), pero exigiendo que parezca un host de verdad para no
+     * guardar cualquier texto que traiga un QR ajeno.
+     */
+    private fun isPlausibleServerUrl(raw: String): Boolean {
+        if (raw.isEmpty() || raw.any { it.isWhitespace() }) return false
+        val rest = when {
+            raw.startsWith("ws://") -> raw.removePrefix("ws://")
+            raw.startsWith("wss://") -> raw.removePrefix("wss://")
+            raw.startsWith("https://") -> raw.removePrefix("https://")
+            raw.startsWith("http://") -> raw.removePrefix("http://")
+            raw.contains("://") -> return false
+            else -> raw
+        }
+        val hostPort = rest.substringBefore('/').substringBefore('?')
+        if (hostPort.isEmpty()) return false
+        val host = hostPort.substringBefore(':')
+        val port = hostPort.substringAfter(':', "")
+        if (port.isNotEmpty() && port.toIntOrNull() !in 1..65535) return false
+        if (host == "localhost") return true
+        // IP o dominio: etiquetas alfanuméricas con guiones, al menos un punto.
+        return host.contains('.') && host.split('.').all { label ->
+            label.isNotEmpty() && label.all { it.isLetterOrDigit() || it == '-' }
+        }
+    }
+
     // ------------------------------------------------------ Arranque/permisos
 
     private fun startBridgeIfPermitted() {
@@ -278,6 +770,32 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_LOCATION) {
+            if (hasLocationPermission()) {
+                applyShareLocation(true)
+            } else {
+                syncingLocationSwitch = true
+                swShareLocation.isChecked = false
+                syncingLocationSwitch = false
+                Toast.makeText(
+                    this, R.string.location_no_permission, Toast.LENGTH_LONG
+                ).show()
+                refresh()
+            }
+            return
+        }
+        if (requestCode == REQ_CAMERA) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                launchQrScanner()
+            } else {
+                Toast.makeText(
+                    this, R.string.qr_no_camera_permission, Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
         if (requestCode != REQ_PERMISSIONS) return
         // La notificación es opcional; los de Bluetooth/ubicación no.
         val bleGranted = blePermissions().all {
@@ -352,6 +870,8 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS = "hr_bridge"
         private const val KEY_URL = "server_url"
         private const val REQ_PERMISSIONS = 1001
+        private const val REQ_CAMERA = 1002
+        private const val REQ_LOCATION = 1003
 
         // Mismos nombres/colores de zona que el dashboard.
         private val ZONE_NAMES = listOf(

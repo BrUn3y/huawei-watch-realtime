@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Misma paleta que public/dashboard.html (fondo negro, paneles oscuros,
+     colores de zona Z1-Z5 idénticos a los del dashboard web). -->
+<resources>
+    <color name="bg">#000000</color>
+    <color name="panel">#0A0D12</color>
+    <color name="panel_edge">#1B2330</color>
+    <color name="text_primary">#F2F5F9</color>
+    <color name="text_muted">#8B96A5</color>
+
+    <color name="zone1">#7D8AA0</color>
+    <color name="zone2">#3FA7FF</color>
+    <color name="zone3">#35D07F</color>
+    <color name="zone4">#FFB02E</color>
+    <color name="zone5">#FF4747</color>
+
+    <!-- Acento neón por defecto (Z3); en vivo lo tiñe el color de zona. -->
+    <color name="accent">#35D07F</color>
+</resources>

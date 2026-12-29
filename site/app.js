@@ -289,10 +289,13 @@ function drawChart() {
   const { ctx, w, h } = fit;
   ctx.clearRect(0, 0, w, h);
 
-  const padL = 42;
-  const padR = 54;
-  const padT = 18;
-  const padB = 44;
+  // Tighter plot padding on phones: the caption lives below the chart
+  // there, so the X-axis labels only need a small strip of their own.
+  const small = w < 480;
+  const padL = small ? 34 : 42;
+  const padR = small ? 44 : 54;
+  const padT = small ? 14 : 18;
+  const padB = small ? 28 : 44;
   const WINDOW_MS = 10 * 60000;
   const t1 = viewEnd;
   const t0 = Math.max(samples[0].ts, t1 - WINDOW_MS);
@@ -312,7 +315,7 @@ function drawChart() {
 
   // Axes labels
   ctx.fillStyle = '#8b96a5';
-  ctx.font = '11px system-ui, sans-serif';
+  ctx.font = (small ? '10px' : '11px') + ' system-ui, sans-serif';
   ctx.textAlign = 'right';
   for (let bpm = 60; bpm <= yMax; bpm += 30) {
     ctx.fillText(bpm, padL - 7, Y(bpm) + 4);
@@ -323,7 +326,7 @@ function drawChart() {
   const origin = samples[0].ts;
   const startMin = Math.ceil((t0 - origin) / 60000 / stepMin) * stepMin;
   for (let m = startMin; origin + m * 60000 <= t1; m += stepMin) {
-    ctx.fillText(m + 'm', X(origin + m * 60000), h - 25);
+    ctx.fillText(m + 'm', X(origin + m * 60000), small ? h - 10 : h - 25);
   }
 
   let start = samples.length - 1;
@@ -413,9 +416,18 @@ function drawChart() {
   ctx.font = '800 15px system-ui, sans-serif';
   const tw = ctx.measureText(label).width;
   const pillW = tw + 14;
-  const nearGauge = ly < 118 && lx > w - 160;
-  const bx = nearGauge ? Math.max(padL, lx - pillW - 12) : Math.min(w - pillW - 6, lx + 12);
-  const by = Math.max(8, Math.min(h - padB - 28, ly - 14));
+  // When the live tip runs under the gauge (top-right corner), drop the
+  // BPM pill below the tip instead of beside it so the gauge never covers it.
+  const gaugeZoneW = small ? 76 : 160;
+  const gaugeZoneH = small ? 84 : 118;
+  const gaugeBottom = small ? 74 : 112; // pill top must clear the gauge
+  const nearGauge = ly < gaugeZoneH && lx > w - gaugeZoneW - 60;
+  const bx = nearGauge
+    ? Math.max(padL, lx - pillW - 6)
+    : Math.min(w - pillW - 6, lx + 12);
+  const by = nearGauge
+    ? Math.max(gaugeBottom, Math.min(h - padB - 30, ly + 16))
+    : Math.max(8, Math.min(h - padB - 28, ly - 14));
   ctx.fillStyle = 'rgba(0,0,0,0.82)';
   ctx.strokeStyle = zc;
   ctx.lineWidth = 1.5;

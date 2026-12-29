@@ -22,8 +22,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -53,6 +62,14 @@ import java.util.concurrent.TimeUnit
  * WebSocket: publica {"type":"hr","bpm":N,"ts":epoch_ms,"source":"watch"}
  * (con "rr":[ms,...] si el reloj los emitiera), el mismo protocolo que el
  * puente de Chrome y el simulador del repo.
+ *
+ * Ubicación + temperatura (opcional, apagado por defecto): si Bruney activa
+ * el interruptor en la app, publica {"type":"location","lat":..,"lon":..,
+ * "alt":m,"speed":m/s,"accuracy":m,"ts":..,"source":"phone"} desde el GPS
+ * del celular y {"type":"env","tempC":..,"ts":..,"source":"phone"} desde el
+ * sensor de temperatura ambiente si el celular tiene uno (la mayoría no).
+ * Al desactivarlo manda {"type":"location","state":"off"} para que el
+ * dashboard y /live oculten el mapa al instante.
  *
  * Ambos lados reconectan solos con backoff exponencial. No se usa WakeLock:
  * el servicio en primer plano basta para recibir callbacks BLE y mantener el
@@ -87,6 +104,16 @@ class BridgeService : Service() {
     private var wsState = WsState.NO_URL
     private var wsBackoffMs = INITIAL_BACKOFF_MS
     private var wsGeneration = 0
+
+    // --- Ubicación + temperatura (opcional) ---
+    private var shareLocation = false
+    private var locationManager: LocationManager? = null
+    private var sensorManager: SensorManager? = null
+    private var lastLocationJson: JSONObject? = null
+    private var lastEnvJson: JSONObject? = null
+    private var lastLocationSentAt = 0L
+    private var lastTempSentAt = 0L
+    private var lastTempValue: Double? = null
 
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -124,6 +151,22 @@ class BridgeService : Service() {
         }
 
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        if (intent?.action == ACTION_SET_LOCATION) {
+            // Interruptor de ubicación movido con el servicio vivo (o justo
+            // antes de arrancar): guardar y aplicar al momento.
+            shareLocation = intent.getBooleanExtra(EXTRA_SHARE_LOCATION, false)
+            prefs.edit().putBoolean(KEY_SHARE_LOCATION, shareLocation).apply()
+            BridgeState.shareLocation = shareLocation
+            if (running) {
+                if (!shareLocation) sendLocationOff()
+                // Reafirmar el tipo de FGS (con/sin location) y aplicar.
+                startForegroundWithNotification()
+                applyLocationSharing()
+                publishState()
+            }
+            return START_STICKY
+        }
         val rawUrl = intent?.getStringExtra(EXTRA_URL)
             ?: prefs.getString(KEY_URL, null)
         if (rawUrl != null) {
@@ -131,6 +174,8 @@ class BridgeService : Service() {
         }
         val newUrl = rawUrl?.let { normalizeUrl(it) }
 
+        shareLocation = prefs.getBoolean(KEY_SHARE_LOCATION, false)
+        BridgeState.shareLocation = shareLocation
         startForegroundWithNotification()
 
         if (!running) {
@@ -146,6 +191,7 @@ class BridgeService : Service() {
             serverUrl = newUrl
             startScan()
             connectWebSocket()
+            applyLocationSharing()
         } else if (newUrl != serverUrl) {
             // URL editada con el servicio vivo: reconectar solo el socket.
             serverUrl = newUrl
@@ -435,6 +481,11 @@ class BridgeService : Service() {
                 Log.i(TAG, "WebSocket conectado a $url")
                 wsState = WsState.OPEN
                 wsBackoffMs = INITIAL_BACKOFF_MS
+                // Reenviar última ubicación/entorno tras reconectar.
+                if (shareLocation) {
+                    lastLocationJson?.let { sendJson(it) }
+                    lastEnvJson?.let { sendJson(it) }
+                }
                 publishState()
             }
 
@@ -478,6 +529,174 @@ class BridgeService : Service() {
         if (socket.send(json.toString())) {
             BridgeState.sentCount++
         }
+    }
+
+    // ------------------------------------------ Ubicación + temperatura
+
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+        checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Arranca o detiene GPS + sensor según el interruptor. Sin permiso no se
+     * comparte nada aunque el interruptor esté encendido (la UI lo avisa).
+     */
+    @SuppressLint("MissingPermission") // Se verifica hasLocationPermission().
+    private fun applyLocationSharing() {
+        stopLocationUpdates()
+        if (!running || !shareLocation) {
+            if (!shareLocation) {
+                BridgeState.locationStatus = null
+                BridgeState.tempC = null
+            }
+            return
+        }
+        if (!hasLocationPermission()) {
+            BridgeState.locationStatus =
+                "Ubicación activada pero sin permiso: no se envía nada"
+            Log.w(TAG, "Compartir ubicación sin permiso; no se comparte")
+            return
+        }
+        BridgeState.locationStatus = getString(R.string.location_status_waiting)
+
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        locationManager = lm
+        if (lm != null) {
+            // GPS para altitud/precisión; red como respaldo rápido.
+            for (provider in listOf(
+                LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER
+            )) {
+                try {
+                    if (lm.isProviderEnabled(provider)) {
+                        lm.requestLocationUpdates(
+                            provider, LOCATION_INTERVAL_MS, LOCATION_MIN_DISTANCE_M,
+                            locationListener, Looper.getMainLooper()
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Proveedor $provider no disponible", e)
+                }
+            }
+            // Última posición conocida para que el mapa aparezca ya.
+            try {
+                val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                if (last != null) onLocation(last, force = true)
+            } catch (_: SecurityException) {
+            }
+        }
+
+        val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        sensorManager = sm
+        val tempSensor = sm?.getDefaultSensor(Sensor.TYPE_AMBIENT_TEMPERATURE)
+        BridgeState.hasTempSensor = tempSensor != null
+        if (sm != null && tempSensor != null) {
+            sm.registerListener(tempListener, tempSensor, SensorManager.SENSOR_DELAY_NORMAL)
+        } else {
+            // La mayoría de celulares no trae este sensor: no se inventa.
+            Log.i(TAG, "Sin sensor de temperatura ambiente en este celular")
+        }
+        BridgeState.notifyChanged()
+    }
+
+    private fun stopLocationUpdates() {
+        try {
+            locationManager?.removeUpdates(locationListener)
+        } catch (_: Exception) {
+        }
+        try {
+            sensorManager?.unregisterListener(tempListener)
+        } catch (_: Exception) {
+        }
+    }
+
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            onLocation(location, force = false)
+        }
+
+        @Deprecated("Requerido en API < 30")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+    }
+
+    private fun onLocation(location: Location, force: Boolean) {
+        if (!running || !shareLocation) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastLocationSentAt < 1000L) return
+        lastLocationSentAt = now
+        val json = JSONObject()
+            .put("type", "location")
+            .put("lat", location.latitude)
+            .put("lon", location.longitude)
+            .put("ts", now)
+            .put("source", "phone")
+        if (location.hasAltitude()) json.put("alt", location.altitude)
+        if (location.hasSpeed()) json.put("speed", location.speed.toDouble())
+        if (location.hasAccuracy()) json.put("accuracy", location.accuracy.toDouble())
+        lastLocationJson = json
+        sendJson(json)
+        BridgeState.locationStatus = getString(
+            R.string.location_status_format,
+            String.format(
+                java.util.Locale.US, "%.5f, %.5f",
+                location.latitude, location.longitude
+            ),
+            if (location.hasAltitude()) {
+                "${location.altitude.toInt()} m"
+            } else "—",
+            BridgeState.tempC?.let {
+                String.format(java.util.Locale.US, "%.1f °C", it)
+            } ?: if (BridgeState.hasTempSensor == false) {
+                getString(R.string.temp_no_sensor)
+            } else getString(R.string.temp_waiting)
+        )
+        BridgeState.notifyChanged()
+    }
+
+    private val tempListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (!running || !shareLocation) return
+            val tempC = event.values.firstOrNull()?.toDouble() ?: return
+            BridgeState.tempC = tempC
+            val now = System.currentTimeMillis()
+            val changed = lastTempValue == null ||
+                kotlin.math.abs(tempC - (lastTempValue ?: tempC)) >= 0.1
+            if (!changed && now - lastTempSentAt < 30_000L) return
+            lastTempValue = tempC
+            lastTempSentAt = now
+            val json = JSONObject()
+                .put("type", "env")
+                .put("tempC", tempC)
+                .put("ts", now)
+                .put("source", "phone")
+            lastEnvJson = json
+            sendJson(json)
+            BridgeState.notifyChanged()
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    private fun sendJson(json: JSONObject): Boolean {
+        val socket = webSocket ?: return false
+        if (wsState != WsState.OPEN) return false
+        return socket.send(json.toString())
+    }
+
+    /** Avisa que la ubicación se desactivó: el mapa se oculta al instante. */
+    private fun sendLocationOff() {
+        lastLocationJson = null
+        lastEnvJson = null
+        sendJson(
+            JSONObject()
+                .put("type", "location")
+                .put("state", "off")
+                .put("ts", System.currentTimeMillis())
+        )
     }
 
     /** Acepta ws://, wss://, http(s):// o solo el host (asume wss://). */
@@ -549,20 +768,24 @@ class BridgeService : Service() {
     private fun startForegroundWithNotification() {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIF_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            )
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            // El tipo location exige permiso de ubicación concedido; sin él
+            // Android 14+ rechaza el arranque del FGS.
+            if (shareLocation && hasLocationPermission()) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            startForeground(NOTIF_ID, notification, types)
         } else {
             startForeground(NOTIF_ID, notification)
         }
     }
 
     private fun stopEverything() {
+        if (shareLocation) sendLocationOff()
         running = false
         handler.removeCallbacksAndMessages(null)
         stopScan()
+        stopLocationUpdates()
         closeGatt()
         wsGeneration++
         webSocket?.close(1000, "detenido por el usuario")
@@ -581,9 +804,15 @@ class BridgeService : Service() {
         private const val NOTIF_ID = 1
         private const val PREFS = "hr_bridge"
         private const val KEY_URL = "server_url"
+        const val KEY_SHARE_LOCATION = "share_location"
 
         const val ACTION_STOP = "com.brun3y.hrbridge.ACTION_STOP"
+        const val ACTION_SET_LOCATION = "com.brun3y.hrbridge.ACTION_SET_LOCATION"
         const val EXTRA_URL = "extra_url"
+        const val EXTRA_SHARE_LOCATION = "extra_share_location"
+
+        private const val LOCATION_INTERVAL_MS = 2_000L
+        private const val LOCATION_MIN_DISTANCE_M = 2f
 
         private const val WATCH_NAME_PREFIX = "HUAWEI WATCH HR"
         private const val FALLBACK_WAIT_MS = 4_000L

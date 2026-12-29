@@ -12,10 +12,12 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <!-- En Android <= 11 escanear BLE exige ubicación; en 12+ ya no. -->
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+    <!-- Ubicación: en Android <= 11 escanear BLE la exige; en 12+ solo se
+         usa si Bruney activa «Compartir ubicación» (GPS + altitud para el
+         dashboard/live). Apagado por defecto; se pide en runtime al
+         encender el interruptor. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <!-- Bluetooth en Android 12+. neverForLocation: el escaneo no se usa
          para ubicar al usuario, solo para encontrar el reloj. -->
@@ -24,11 +26,18 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Servicio en primer plano (pantalla apagada, celular en la bolsa). -->
+    <!-- Servicio en primer plano (pantalla apagada, celular en la bolsa).
+         El tipo location solo se usa mientras «Compartir ubicación» está
+         activo y con permiso concedido. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Notificación persistente del servicio en Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Cámara: solo para escanear el QR con la URL del servidor que
+         muestra el dashboard. No se graba ni se sube ninguna imagen. -->
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Opcional: pedir salir de la optimización de batería para que el
          fabricante no mate el servicio en sesiones largas. -->
@@ -37,6 +46,10 @@
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
+    <!-- Sin cámara la app sigue sirviendo: la URL se puede escribir a mano. -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <application
         android:allowBackup="true"
@@ -51,6 +64,11 @@
              local (p. ej. ws://192.168.1.10:8080) para probar en casa.
              En internet usa siempre wss://. -->
 
+        <!-- Sin configChanges a propósito: al girar, la actividad se recrea
+             y Android infla layout-land (modo horizontal estilo dashboard).
+             El estado no se pierde: el servicio en primer plano sigue
+             corriendo, BridgeState conserva BPM/métricas/historial de la
+             gráfica y la URL/perfil se releen de SharedPreferences. -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -60,10 +78,13 @@
             </intent-filter>
         </activity>
 
+        <!-- La actividad del escáner QR (CaptureActivity) la declara el
+             manifiesto de zxing-android-embedded y se fusiona sola. -->
+
         <service
             android:name=".BridgeService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
     </application>
 
 </manifest>
