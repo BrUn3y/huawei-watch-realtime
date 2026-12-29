@@ -983,16 +983,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startInstagramSending() {
-        if (!BridgeState.running) {
-            Toast.makeText(this, R.string.ig_need_bridge, Toast.LENGTH_LONG)
-                .show()
-            return
-        }
         val url = IgCredentialStore.normalizeRtmpsUrl(
             etIgUrl?.text?.toString()?.trim().orEmpty()
         )
         if (url.isNotEmpty()) etIgUrl?.setText(url)
         val key = etIgKey?.text?.toString()?.trim().orEmpty()
+        val save = swIgSave?.isChecked == true
+        // Guardar PRIMERO el perfil editado (URL+clave juntos): si la
+        // validación o el puente fallan después, la edición no se pierde
+        // ni vuelve la URL vieja guardada.
+        var savedProfile: IgCredentialStore.Profile? = null
+        if (save && url.isNotEmpty() && key.isNotEmpty()) {
+            val name = etIgName?.text?.toString()?.trim()
+                ?.ifEmpty { "Cuenta principal" } ?: "Cuenta principal"
+            savedProfile = IgCredentialStore.save(
+                this,
+                IgCredentialStore.Profile(
+                    id = igSelectedId ?: "",
+                    name = name,
+                    url = url,
+                    key = key
+                )
+            )
+            reloadIgProfiles(selectId = savedProfile.id)
+            // reloadIgProfiles puede repoblar campos desde el perfil;
+            // reafirmar lo editado/normalizado.
+            etIgUrl?.setText(url)
+            etIgKey?.setText(key)
+        }
+        if (!BridgeState.running) {
+            Toast.makeText(this, R.string.ig_need_bridge, Toast.LENGTH_LONG)
+                .show()
+            return
+        }
         if (!IgCredentialStore.isValidRtmpsUrl(url)) {
             Toast.makeText(this, R.string.ig_invalid_url, Toast.LENGTH_LONG)
                 .show()
@@ -1003,30 +1026,15 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
-        val save = swIgSave?.isChecked == true
         val intent = Intent(this, BridgeService::class.java)
             .setAction(BridgeService.ACTION_START_IG)
-        if (save) {
-            val name = etIgName?.text?.toString()?.trim()
-                ?.ifEmpty { "Cuenta principal" } ?: "Cuenta principal"
-            // Reemplazar el perfil elegido actualiza URL+clave juntos y
-            // aplica a este envío; sin perfil elegido se crea uno nuevo.
-            val saved = IgCredentialStore.save(
-                this,
-                IgCredentialStore.Profile(
-                    id = igSelectedId ?: "",
-                    name = name,
-                    url = url,
-                    key = key
-                )
-            )
-            reloadIgProfiles(selectId = saved.id)
+        if (savedProfile != null) {
             Toast.makeText(
                 this,
-                getString(R.string.ig_saved_format, saved.name),
+                getString(R.string.ig_saved_format, savedProfile.name),
                 Toast.LENGTH_SHORT
             ).show()
-            intent.putExtra(BridgeService.EXTRA_IG_PROFILE_ID, saved.id)
+            intent.putExtra(BridgeService.EXTRA_IG_PROFILE_ID, savedProfile.id)
         } else {
             // Sin guardar: solo memoria de sesión, desaparece al cerrar.
             BridgeState.igSessionProfile = IgCredentialStore.Profile(

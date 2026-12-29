@@ -114,16 +114,27 @@ object InstagramLiveStreamer : ConnectChecker {
                 BridgeState.igProfileName = profile.name
                 setState(BridgeState.IgState.CONNECTING, "Conectando con Instagram…")
                 previewView?.let { rtmp.startPreview(it) }
-                if (!frontCamera) {
-                    // Camera2Source arranca en trasera por defecto.
-                } else {
-                    camera.switchCamera()
-                }
                 rtmp.startStream(endpoint!!)
+                // Camera2Source arranca en trasera; cambiar a frontal solo
+                // DESPUÉS de iniciar preview/stream: antes de init el
+                // switch puede lanzar y tumbar todo el envío («No se pudo
+                // abrir la cámara»). Si el cambio falla, se sigue con la
+                // trasera en vez de cancelar el directo.
+                if (frontCamera) {
+                    try {
+                        camera.switchCamera()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "switchCamera a frontal falló: " +
+                            e.javaClass.simpleName)
+                    }
+                }
                 handler.post(overlayTick)
             } catch (e: Exception) {
-                Log.w(TAG, "No se pudo iniciar Instagram Live: ${e.javaClass.simpleName}")
-                fail("No se pudo abrir la cámara para Instagram Live")
+                Log.w(TAG, "No se pudo iniciar Instagram Live: " +
+                    "${e.javaClass.simpleName}: ${e.message}")
+                fail("No se pudo abrir la cámara para Instagram Live " +
+                    "(${e.javaClass.simpleName}). Revisa el permiso de " +
+                    "cámara y que ninguna otra app la esté usando")
             }
         }
     }
