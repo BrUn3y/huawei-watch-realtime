@@ -29,6 +29,7 @@ const os = require('os');
 const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
 const QRCode = require('qrcode');
+const { connectionDetails } = require('./connection');
 
 const PORT = process.env.PORT || 8080;
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -91,8 +92,23 @@ function wsUrlFor(req) {
   return lanIp ? `ws://${lanIp}:${PORT}` : null;
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
+
+  if (url.pathname === '/api/connection') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      // El navegador aporta su origen para conservar HTTPS detrás de un proxy.
+      const origin = url.searchParams.get('origin');
+      if (!origin || origin.length > 2048) throw new Error('Origen inválido');
+      res.end(JSON.stringify(await connectionDetails(origin)));
+    } catch {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: 'No se pudo generar la dirección del servidor.' }));
+    }
+    return;
+  }
 
   if (url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

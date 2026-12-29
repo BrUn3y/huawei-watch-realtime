@@ -33,7 +33,9 @@ public/
                    session log (bridge connect/disconnect, zone changes,
                    peaks, HRR60) downloadable as CSV/JSON
   live.html        Vertical 9:16 view-only page for Instagram lives:
-                   pulsing LIVE badge, giant BPM, live chart, all session
+                   giant BPM over a full session chart colored by historical
+                   HR zones, MAX/MIN markers with timestamps, active-zone
+                   glow and progress, blurred sample log, highlighted primary
                    metrics and zone times, no controls at all
   bridge.html      Web Bluetooth bridge: watch (0x180D/0x2A37) -> WebSocket
 android-bridge/    Android bridge app: same BLE->WebSocket with the screen
@@ -62,10 +64,14 @@ npm start
   only; it reads the personal profile you saved on the dashboard
 - Watch bridge: <http://localhost:8080/bridge> (Chrome, HTTPS or localhost)
 
-To connect the Android app without typing the IP, scan the **QR code** the
-dashboard shows in the bottom-right corner: it carries the server URL on
-your network (`ws://IP:port`) and the app configures itself. The "▦ QR app"
-button in the header shows or hides it.
+To connect the Android app without typing the IP, open **Ajustes → Conectar
+celular** on the dashboard and tap **Escanear QR** in the Android app. The QR
+carries the server URL (`ws://IP:port` on your local network) and the app
+configures itself. Then tap **Iniciar**. You can also copy the URL manually.
+When opening the dashboard on localhost, it detects the computer's network
+addresses; if there are several, select the one your phone can reach. On a
+local network, keep both devices on the same Wi-Fi. The QR is generated
+locally, without external services.
 
 No watch? In another terminal:
 
@@ -83,14 +89,29 @@ default**. While it is on (and location permission is granted), the phone
 sends its GPS position with altitude and speed, plus ambient temperature
 from the phone sensor when it has one — most phones do not, and then no
 temperature is sent rather than inventing one. The dashboard and `/live`
-then show a map (Leaflet + OpenStreetMap, loaded from CDN; without
-internet they degrade to text-only coordinates/altitude/temperature) with
-a glowing dot at the current position. Turning the switch off sends
-`state:"off"` and the map disappears immediately; if location data stops
-arriving for 30 s, the panels hide themselves too. Coordinates are never
+then show a map with a glowing dot at the current position. The dashboard
+uses Leaflet + OpenStreetMap. The live view uses MapLibre with dark
+CARTO/OpenStreetMap tiles, raised buildings and a slowly orbiting, tilted
+camera. Without WebGL it uses a tilted raster-map fallback; without network
+access, the available sensor readings remain visible.
+Map libraries load on demand. Turning the switch off sends
+`state:"off"` and the map disappears immediately. The dashboard hides the
+location panel after 30 s without GPS updates. The live view keeps the last
+shared point while heart-rate readings continue; it clears the panel when
+both streams go quiet for 30 s. Raw coordinates and accuracy values are
+not displayed in the live view.
+Coordinates are never
 exposed on `/health` (only timestamps), but remember there is still no
 authentication: anyone with the server URL can watch the dashboard, so
 only share location on a server you control.
+
+When no fresh phone-temperature reading is available, `/live` looks up
+outdoor air temperature from [Open-Meteo](https://open-meteo.com/). This is
+weather data, labeled **Outdoor temp**, rather than a phone measurement.
+The lookup uses coordinates rounded to 0.01° and refreshes every ten
+minutes. Phone-sensor readings take priority. Stopping location sharing
+clears the map and weather reading, aborts pending weather requests and
+stops the camera orbit.
 
 ### Protocol
 
