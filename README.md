@@ -19,6 +19,19 @@ dashboard shows it big, with a chart and zones, on any screen.
 > MVP can also be tested end to end without a watch, using the bundled
 > simulator.
 
+## Vertical live view
+
+The `/live` page fits Instagram Live and OBS in 9:16: large animated BPM,
+full-session history colored by heart-rate zone, and an orbiting location
+map blended into the chart. Zone times, session metrics, altitude, speed
+and outdoor temperature stay visible over the map.
+
+<p align="center">
+  <a href="site/assets/live-session.png">
+    <img src="site/assets/live-session.png" alt="Bruney's vertical live view with heart-rate history, five training zones, an orbiting map and session metrics." width="370">
+  </a>
+</p>
+
 ## MVP code
 
 ```

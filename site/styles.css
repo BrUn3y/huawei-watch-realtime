@@ -331,6 +331,32 @@ code, pre {
   white-space: nowrap;
 }
 
+.live-showcase {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 5vw, 64px);
+  margin-bottom: 18px;
+  padding: clamp(18px, 3vw, 36px);
+  background: radial-gradient(ellipse at 15% 50%, #79d4ff12, transparent 65%), var(--panel);
+}
+
+.live-showcase-image {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  justify-self: center;
+}
+
+.live-showcase-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.live-showcase .info-list { margin: 20px 0; }
+
 .preview-bar {
   display: flex;
   align-items: center;
@@ -1018,6 +1044,7 @@ pre {
 }
 
 @media (max-width: 760px) {
+  .live-showcase { grid-template-columns: minmax(0, 1fr); }
   .nav-links {
     display: none;
   }
