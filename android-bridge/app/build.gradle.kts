@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.brun3y.hrbridge"
-    compileSdk = 34
+    compileSdk = 35 // RootEncoder 2.8.2 requiere 35+; targetSdk sigue en 34
 
     defaultConfig {
         applicationId = "com.brun3y.hrbridge"
