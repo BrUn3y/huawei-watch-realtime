@@ -21,8 +21,15 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoEncoderFactory
+import org.webrtc.VideoCodecInfo
+import org.webrtc.VideoEncoder
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Video en vivo WebRTC de la cámara del celular hacia los espectadores del
@@ -52,16 +59,23 @@ import org.webrtc.VideoTrack
  * Solo STUN público, sin TURN: en redes con NAT simétrico/CGNAT la conexión
  * puede no establecerse (limitación documentada en el README).
  *
- * Captura Camera2 (org.webrtc) 720x1280@30 en vertical, frontal por defecto
- * conmutable a trasera, tope ~2 Mbps por espectador. Ojo: cada espectador
+ * Captura Camera2 (org.webrtc) 540x960@24 en vertical, frontal por defecto
+ * conmutable a trasera, tope ~1.2 Mbps por espectador. Ojo: cada espectador
  * es un PeerConnection con su propio codificador, así que CPU/calor/datos
- * de subida escalan con el número de espectadores.
+ * de subida escalan con el número de espectadores; por eso hay un máximo
+ * de [MAX_VIEWERS] y los peers que quedan desconectados se cierran solos.
  *
- * Hilos: start/stop/switch/preview se llaman desde el hilo principal
- * (actividad/servicio); la señalización entra por el hilo de OkHttp y los
- * callbacks de PeerConnection por el hilo de señalización de WebRTC. El
- * mapa de peers va sincronizado y el estado visible se publica en
- * BridgeState (campos volátiles).
+ * Hilos (arreglo ANR v1.2.1): TODO el trabajo de cámara/WebRTC corre en un
+ * único hilo dedicado ([executor]), nunca en el principal. Antes,
+ * start/stop/attach/detach se ejecutaban en el hilo de UI bajo un lock:
+ * stopCapture()/dispose()/renderer.release() pueden bloquear segundos si
+ * el HAL de cámara se atasca (típico tras minutos transmitiendo, con el
+ * celular caliente), y eso es exactamente el «la app no responde». Ahora
+ * la API pública solo encola trabajo y avisa por callback; el estado
+ * interno vive confinado en ese hilo, sin locks que puedan interbloquear
+ * con los callbacks de cámara/PeerConnection (que también se reencolan
+ * ahí). Los callbacks de resultado se invocan en el hilo de video: quien
+ * toque UI debe saltar al hilo principal.
  */
 object VideoStreamer {
 
@@ -79,9 +93,33 @@ object VideoStreamer {
     /** Avisa al servicio para refrescar notificación/estado tras cambios. */
     @Volatile var onStateChanged: (() -> Unit)? = null
 
-    private val lock = Any()
-    private var factoryInitialized = false
+    /**
+     * Único hilo dueño del estado de video. Daemon para no retener el
+     * proceso; serializa arranque/parada/señalización sin locks.
+     */
+    private val executor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "WristWaveVideo").apply { isDaemon = true }
+        }
 
+    private fun post(block: () -> Unit) {
+        try {
+            executor.execute {
+                try {
+                    block()
+                } catch (e: Exception) {
+                    // Un fallo en el hilo de video jamás debe tumbar el
+                    // puente de FC: se registra y el estado queda como esté.
+                    Log.e(TAG, "Fallo en el hilo de video", e)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "No se pudo encolar trabajo de video", e)
+        }
+    }
+
+    // --- Estado confinado al hilo de video (salvo los @Volatile) ---
+    private var factoryInitialized = false
     private var appContext: Context? = null
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
@@ -94,84 +132,111 @@ object VideoStreamer {
     @Volatile private var frontCamera = true
     private val peers = mutableMapOf<String, PeerConnection>()
 
+    /** Cierres diferidos de peers en DISCONNECTED, por viewerId. */
+    private val disconnectTimers = mutableMapOf<String, ScheduledFuture<*>>()
+
     // ------------------------------------------------------------ Arranque
 
     /**
      * Arranca la transmisión (o sube una vista previa local a transmisión
-     * reutilizando la captura). El anuncio "video on" lo manda BridgeService
-     * tras un true aquí. Devuelve false si la cámara no pudo arrancar; el
-     * motivo queda en BridgeState.videoStatus.
+     * reutilizando la captura), en el hilo de video. [onResult] recibe
+     * true si la cámara quedó transmitiendo; el anuncio "video on" lo
+     * manda BridgeService desde ese callback. El motivo de un false queda
+     * en BridgeState.videoStatus.
      */
-    fun startStreaming(context: Context, front: Boolean): Boolean {
-        synchronized(lock) {
-            if (mode == Mode.STREAMING) return true
-            if (!ensureCaptureLocked(context, front)) return false
-            mode = Mode.STREAMING
-            publishStatusLocked()
+    fun startStreaming(
+        context: Context,
+        front: Boolean,
+        onResult: (Boolean) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        post {
+            val ok = if (mode == Mode.STREAMING) {
+                true
+            } else if (!ensureCapture(appCtx, front)) {
+                false
+            } else {
+                mode = Mode.STREAMING
+                publishStatus()
+                true
+            }
+            if (ok) notifyState()
+            onResult(ok)
         }
-        notifyState()
-        return true
     }
 
     /**
      * Captura local de encuadre sin transmitir: no anuncia y
      * [handleSignaling] ignora todo mientras no haya transmisión.
      */
-    fun startPreviewOnly(context: Context, front: Boolean): Boolean {
-        synchronized(lock) {
-            if (mode != Mode.OFF) return true // ya captura (preview o live)
-            if (!ensureCaptureLocked(context, front)) return false
-            mode = Mode.PREVIEW_ONLY
-            publishStatusLocked()
+    fun startPreviewOnly(
+        context: Context,
+        front: Boolean,
+        onResult: (Boolean) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        post {
+            val ok = if (mode != Mode.OFF) {
+                true // ya captura (preview o live)
+            } else if (!ensureCapture(appCtx, front)) {
+                false
+            } else {
+                mode = Mode.PREVIEW_ONLY
+                publishStatus()
+                true
+            }
+            if (ok) notifyState()
+            onResult(ok)
         }
-        notifyState()
-        return true
     }
 
     /**
      * Detiene la transmisión: manda "bye" a cada espectador y cierra sus
-     * PeerConnection. El anuncio "video off" lo manda BridgeService ANTES
-     * de llamar aquí. Si la vista previa está abierta, la captura sigue
+     * PeerConnection. Si la vista previa está abierta, la captura sigue
      * como vista previa local (apagar el video no debe cerrar el encuadre
      * que Bruney está mirando); si no, la cámara se apaga del todo.
+     * [onDone] se invoca al terminar (hilo de video); ahí anuncia el
+     * servicio el "video off", para que el orden on/off nunca se invierta
+     * aunque el interruptor se mueva rápido.
      */
-    fun stopStreaming() {
-        synchronized(lock) {
-            if (mode != Mode.STREAMING) return
-            closeAllPeersLocked(sendBye = true)
-            if (previewRenderer != null) {
-                mode = Mode.PREVIEW_ONLY
-                publishStatusLocked()
-            } else {
-                releaseCaptureLocked()
-                mode = Mode.OFF
-                BridgeState.videoStatus = null
+    fun stopStreaming(onDone: () -> Unit = {}) {
+        post {
+            if (mode == Mode.STREAMING) {
+                closeAllPeers(sendBye = true)
+                if (previewRenderer != null) {
+                    mode = Mode.PREVIEW_ONLY
+                    publishStatus()
+                } else {
+                    releaseCapture()
+                    mode = Mode.OFF
+                    BridgeState.videoStatus = null
+                }
+                BridgeState.videoViewers = 0
+                BridgeState.videoActive = mode != Mode.OFF
+                notifyState()
             }
-            BridgeState.videoViewers = 0
-            BridgeState.videoActive = false
+            onDone()
         }
-        notifyState()
     }
 
     /** Apaga la captura local al cerrar la vista previa (solo preview). */
     fun stopPreviewOnly() {
-        synchronized(lock) {
-            if (mode != Mode.PREVIEW_ONLY) return
-            releaseCaptureLocked()
+        post {
+            if (mode != Mode.PREVIEW_ONLY) return@post
+            releaseCapture()
             mode = Mode.OFF
             BridgeState.videoStatus = null
             BridgeState.videoActive = false
+            notifyState()
         }
-        notifyState()
     }
 
     /**
      * Crea EglBase/factory/fuente/capturador/pista y arranca la cámara.
-     * Debe llamarse con [lock] tomado y mode == OFF (o reutiliza si ya hay
-     * captura). Cualquier fallo deja el motivo en BridgeState.videoStatus y
-     * libera lo creado a medias: nunca crashea.
+     * Solo en el hilo de video. Cualquier fallo deja el motivo en
+     * BridgeState.videoStatus y libera lo creado a medias: nunca crashea.
      */
-    private fun ensureCaptureLocked(context: Context, front: Boolean): Boolean {
+    private fun ensureCapture(context: Context, front: Boolean): Boolean {
         if (localTrack != null) return true
         val ctx = context.applicationContext
         appContext = ctx
@@ -179,7 +244,7 @@ object VideoStreamer {
         BridgeState.videoFrontCamera = front
         try {
             if (!Camera2Enumerator.isSupported(ctx)) {
-                setErrorLocked("Este celular no soporta Camera2: no hay video")
+                setError("Este celular no soporta Camera2: no hay video")
                 return false
             }
             if (!factoryInitialized) {
@@ -192,9 +257,7 @@ object VideoStreamer {
             val egl = EglBase.create()
             eglBase = egl
             val pcFactory = PeerConnectionFactory.builder()
-                .setVideoEncoderFactory(
-                    DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
-                )
+                .setVideoEncoderFactory(H264PreferredEncoderFactory(egl))
                 .setVideoDecoderFactory(
                     DefaultVideoDecoderFactory(egl.eglBaseContext)
                 )
@@ -208,8 +271,8 @@ object VideoStreamer {
                 else enumerator.isBackFacing(it)
             } ?: deviceNames.firstOrNull()
             if (deviceName == null) {
-                setErrorLocked("Sin cámara disponible en este celular")
-                releaseCaptureLocked()
+                setError("Sin cámara disponible en este celular")
+                releaseCapture()
                 return false
             }
             // La cámara real puede no ser la pedida si solo hay una.
@@ -218,14 +281,19 @@ object VideoStreamer {
 
             val source = pcFactory.createVideoSource(false)
             videoSource = source
+            // Tope de salida de la fuente: si la cámara entrega un formato
+            // mayor que el pedido, la fuente escala/descarta antes de que
+            // los frames lleguen a codificadores y vista previa
+            // (backpressure: nunca se acumulan frames sin consumir).
+            source.adaptOutputFormat(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS)
             val helper = SurfaceTextureHelper.create(
                 "WristWaveCapture", egl.eglBaseContext
             )
             surfaceTextureHelper = helper
             val cam = enumerator.createCapturer(deviceName, cameraEventsHandler)
             if (cam == null) {
-                setErrorLocked("No se pudo abrir la cámara")
-                releaseCaptureLocked()
+                setError("No se pudo abrir la cámara")
+                releaseCapture()
                 return false
             }
             capturer = cam
@@ -240,15 +308,19 @@ object VideoStreamer {
             return true
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo arrancar la captura de video", e)
-            setErrorLocked("Error al abrir la cámara: ${e.message ?: "desconocido"}")
-            releaseCaptureLocked()
+            setError("Error al abrir la cámara: ${e.message ?: "desconocido"}")
+            releaseCapture()
             return false
         }
     }
 
-    /** Libera peers, capturador, pista, fuente, factory y EGL. Con [lock]. */
-    private fun releaseCaptureLocked() {
-        closeAllPeersLocked(sendBye = false)
+    /**
+     * Libera peers, capturador, pista, fuente, factory y EGL. Solo en el
+     * hilo de video: stopCapture()/dispose() pueden bloquear, y bloquear
+     * aquí no congela la UI.
+     */
+    private fun releaseCapture() {
+        closeAllPeers(sendBye = false)
         // La vista previa no puede sobrevivir a la captura: se desadjunta y
         // se libera el renderer antes de soltar el contexto EGL. La
         // actividad tolera que su detach posterior sea un no-op.
@@ -309,13 +381,23 @@ object VideoStreamer {
      * el SurfaceViewRenderer con el contexto EGL de la captura (hay que
      * liberarlo con [detachPreview] al cerrar). La frontal se espeja como
      * cualquier selfie; lo que ve el espectador NO va espejado.
-     * Devuelve false si no hay captura activa.
+     * [onResult] recibe false si no hay captura activa.
      */
-    fun attachPreview(renderer: SurfaceViewRenderer): Boolean {
-        synchronized(lock) {
-            val track = localTrack ?: return false
-            val egl = eglBase ?: return false
-            if (previewRenderer === renderer) return true
+    fun attachPreview(
+        renderer: SurfaceViewRenderer,
+        onResult: (Boolean) -> Unit
+    ) {
+        post {
+            val track = localTrack
+            val egl = eglBase
+            if (track == null || egl == null) {
+                onResult(false)
+                return@post
+            }
+            if (previewRenderer === renderer) {
+                onResult(true)
+                return@post
+            }
             previewRenderer?.let { old ->
                 try {
                     track.removeSink(old)
@@ -326,20 +408,26 @@ object VideoStreamer {
                 } catch (_: Exception) {
                 }
             }
-            renderer.init(egl.eglBaseContext, null)
-            renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-            renderer.setEnableHardwareScaler(true)
-            renderer.setMirror(frontCamera)
-            track.addSink(renderer)
-            previewRenderer = renderer
-            return true
+            try {
+                renderer.init(egl.eglBaseContext, null)
+                renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                renderer.setEnableHardwareScaler(true)
+                renderer.setMirror(frontCamera)
+                track.addSink(renderer)
+                previewRenderer = renderer
+                onResult(true)
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo adjuntar la vista previa", e)
+                previewRenderer = null
+                onResult(false)
+            }
         }
     }
 
     /** Desadjunta y libera el renderer; tolera llamadas repetidas. */
     fun detachPreview(renderer: SurfaceViewRenderer) {
-        synchronized(lock) {
-            if (previewRenderer !== renderer) return
+        post {
+            if (previewRenderer !== renderer) return@post
             previewRenderer = null
             try {
                 localTrack?.removeSink(renderer)
@@ -352,9 +440,6 @@ object VideoStreamer {
         }
     }
 
-    val isPreviewAttached: Boolean
-        get() = synchronized(lock) { previewRenderer != null }
-
     // ------------------------------------------------------------ Cámara
 
     /**
@@ -363,48 +448,44 @@ object VideoStreamer {
      * capturador y persiste el resultado cuando la cámara confirma.
      */
     fun switchCamera(context: Context) {
-        val cam: CameraVideoCapturer?
-        synchronized(lock) {
-            cam = capturer
+        val appCtx = context.applicationContext
+        post {
+            val cam = capturer
             if (cam == null) {
                 frontCamera = !frontCamera
                 BridgeState.videoFrontCamera = frontCamera
-                persistFrontCamera(context)
+                persistFrontCamera(appCtx)
+                notifyState()
+                return@post
             }
-        }
-        if (cam == null) {
-            notifyState()
-            return
-        }
-        try {
-            cam.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
-                override fun onCameraSwitchDone(isFrontCamera: Boolean) {
-                    synchronized(lock) {
-                        frontCamera = isFrontCamera
-                        BridgeState.videoFrontCamera = isFrontCamera
-                        previewRenderer?.setMirror(isFrontCamera)
-                        publishStatusLocked()
+            try {
+                cam.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+                    override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                        post {
+                            frontCamera = isFrontCamera
+                            BridgeState.videoFrontCamera = isFrontCamera
+                            previewRenderer?.setMirror(isFrontCamera)
+                            publishStatus()
+                            appContext?.let { persistFrontCamera(it) }
+                            notifyState()
+                        }
                     }
-                    appContext?.let { persistFrontCamera(it) }
-                    notifyState()
-                }
 
-                override fun onCameraSwitchError(errorDescription: String) {
-                    Log.w(TAG, "switchCamera falló: $errorDescription")
-                    synchronized(lock) {
-                        BridgeState.videoStatus =
-                            "No se pudo cambiar de cámara: $errorDescription"
+                    override fun onCameraSwitchError(errorDescription: String) {
+                        Log.w(TAG, "switchCamera falló: $errorDescription")
+                        post {
+                            BridgeState.videoStatus =
+                                "No se pudo cambiar de cámara: $errorDescription"
+                            notifyState()
+                        }
                     }
-                    notifyState()
-                }
-            })
-        } catch (e: Exception) {
-            Log.w(TAG, "switchCamera lanzó excepción", e)
-            synchronized(lock) {
+                })
+            } catch (e: Exception) {
+                Log.w(TAG, "switchCamera lanzó excepción", e)
                 BridgeState.videoStatus =
                     "No se pudo cambiar de cámara: ${e.message ?: "error"}"
+                notifyState()
             }
-            notifyState()
         }
     }
 
@@ -420,27 +501,27 @@ object VideoStreamer {
         object : CameraVideoCapturer.CameraEventsHandler {
             override fun onCameraError(errorDescription: String) {
                 Log.e(TAG, "Error de cámara: $errorDescription")
-                synchronized(lock) {
+                post {
                     BridgeState.videoStatus = "Error de cámara: $errorDescription"
+                    notifyState()
                 }
-                notifyState()
             }
 
             override fun onCameraDisconnected() {
                 Log.w(TAG, "Cámara desconectada")
-                synchronized(lock) {
+                post {
                     BridgeState.videoStatus =
                         "Cámara desconectada (¿otra app la está usando?)"
+                    notifyState()
                 }
-                notifyState()
             }
 
             override fun onCameraFreezed(errorDescription: String) {
                 Log.w(TAG, "Cámara congelada: $errorDescription")
-                synchronized(lock) {
+                post {
                     BridgeState.videoStatus = "Cámara congelada: $errorDescription"
+                    notifyState()
                 }
-                notifyState()
             }
 
             override fun onCameraOpening(cameraName: String) {
@@ -448,8 +529,10 @@ object VideoStreamer {
             }
 
             override fun onFirstFrameAvailable() {
-                synchronized(lock) { publishStatusLocked() }
-                notifyState()
+                post {
+                    publishStatus()
+                    notifyState()
+                }
             }
 
             override fun onCameraClosed() {
@@ -461,42 +544,47 @@ object VideoStreamer {
 
     /**
      * Mensaje {"type":"webrtc","from":"viewer",…} recibido por el
-     * WebSocket. Fuera de transmisión se ignora todo: la vista previa local
-     * jamás acepta espectadores.
+     * WebSocket (hilo de OkHttp). Se reencola al hilo de video. Fuera de
+     * transmisión se ignora todo: la vista previa local jamás acepta
+     * espectadores.
      */
     fun handleSignaling(json: JSONObject) {
         if (mode != Mode.STREAMING) return
         val viewerId = json.optString("viewerId")
         if (viewerId.isEmpty()) return
-        when (json.optString("kind")) {
-            "hello" -> onViewerHello(viewerId)
-            "answer" -> onViewerAnswer(viewerId, json.optString("sdp"))
-            "ice" -> onViewerIce(viewerId, json.optJSONObject("candidate"))
-            "bye" -> closePeer(viewerId, sendBye = false)
-            else -> Log.w(TAG, "kind de señalización desconocido: ${json.optString("kind")}")
+        // Copiar lo necesario: el JSONObject no se comparte entre hilos.
+        val kind = json.optString("kind")
+        val sdp = json.optString("sdp")
+        val candidate = json.optJSONObject("candidate")?.toString()
+        post {
+            if (mode != Mode.STREAMING) return@post
+            when (kind) {
+                "hello" -> onViewerHello(viewerId)
+                "answer" -> onViewerAnswer(viewerId, sdp)
+                "ice" -> onViewerIce(
+                    viewerId,
+                    candidate?.let { JSONObject(it) }
+                )
+                "bye" -> closePeer(viewerId, sendBye = false)
+                else -> Log.w(TAG, "kind de señalización desconocido: $kind")
+            }
         }
     }
 
+    /** Solo en el hilo de video. */
     private fun onViewerHello(viewerId: String) {
-        val pcFactory: PeerConnectionFactory
-        val track: VideoTrack
-        synchronized(lock) {
-            if (mode != Mode.STREAMING) return
-            val f = factory ?: return
-            val t = localTrack ?: return
-            pcFactory = f
-            track = t
-            // Un hello nuevo del mismo espectador reemplaza su conexión.
-            peers.remove(viewerId)?.let { old ->
-                try {
-                    old.close()
-                } catch (_: Exception) {
-                }
-                try {
-                    old.dispose()
-                } catch (_: Exception) {
-                }
-            }
+        if (mode != Mode.STREAMING) return
+        val pcFactory = factory ?: return
+        val track = localTrack ?: return
+        // Un hello nuevo del mismo espectador reemplaza su conexión.
+        closePeer(viewerId, sendBye = false)
+        if (peers.size >= MAX_VIEWERS) {
+            // Cada espectador es un codificador más: sin tope, pestañas
+            // olvidadas del dashboard saturan CPU/calor hasta colgar la
+            // app. Al que sobra se le dice bye y puede reintentar luego.
+            Log.w(TAG, "Máximo de espectadores ($MAX_VIEWERS): se rechaza $viewerId")
+            sendBye(viewerId)
+            return
         }
         val config = PeerConnection.RTCConfiguration(
             listOf(
@@ -510,15 +598,8 @@ object VideoStreamer {
             Log.e(TAG, "createPeerConnection devolvió null para $viewerId")
             return
         }
-        synchronized(lock) {
-            if (mode != Mode.STREAMING) {
-                pc.close()
-                pc.dispose()
-                return
-            }
-            peers[viewerId] = pc
-            publishStatusLocked()
-        }
+        peers[viewerId] = pc
+        publishStatus()
         val sender = pc.addTrack(track, listOf(STREAM_ID))
         // Solo enviamos video: sendonly, sin recibir nada del espectador.
         // Es el único transceiver (una sola pista), no hace falta buscarlo.
@@ -561,7 +642,7 @@ object VideoStreamer {
 
     private fun onViewerAnswer(viewerId: String, sdp: String) {
         if (sdp.isEmpty()) return
-        val pc = synchronized(lock) { peers[viewerId] } ?: return
+        val pc = peers[viewerId] ?: return
         pc.setRemoteDescription(object : SdpObserver {
             override fun onCreateSuccess(d: SessionDescription) {}
             override fun onSetSuccess() {
@@ -580,7 +661,7 @@ object VideoStreamer {
         if (candidate == null) return
         val sdp = candidate.optString("candidate")
         if (sdp.isEmpty()) return // fin de candidatos: nada que añadir
-        val pc = synchronized(lock) { peers[viewerId] } ?: return
+        val pc = peers[viewerId] ?: return
         val ice = IceCandidate(
             candidate.optString("sdpMid"),
             candidate.optInt("sdpMLineIndex", 0),
@@ -611,12 +692,26 @@ object VideoStreamer {
 
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
             Log.i(TAG, "ICE $viewerId -> $state")
-            if (state == PeerConnection.IceConnectionState.FAILED ||
-                state == PeerConnection.IceConnectionState.CLOSED
-            ) {
-                // Sin TURN esto pasa en NAT simétrico: se cierra ese peer y
-                // el espectador puede reintentar con otro hello.
-                closePeer(viewerId, sendBye = false)
+            when (state) {
+                PeerConnection.IceConnectionState.CONNECTED,
+                PeerConnection.IceConnectionState.COMPLETED -> post {
+                    cancelDisconnectTimer(viewerId)
+                }
+                PeerConnection.IceConnectionState.DISCONNECTED -> post {
+                    // Típico al cerrar la pestaña del dashboard o perder
+                    // red: sin esto el peer (y su codificador) quedaba
+                    // vivo para siempre y los zombis se acumulaban hasta
+                    // saturar el celular. Gracia corta por si es un bache
+                    // de red y se reconecta solo; si no, se cierra.
+                    scheduleDisconnectClose(viewerId)
+                }
+                PeerConnection.IceConnectionState.FAILED,
+                PeerConnection.IceConnectionState.CLOSED -> post {
+                    // Sin TURN esto pasa en NAT simétrico: se cierra ese
+                    // peer y el espectador puede reintentar con otro hello.
+                    closePeer(viewerId, sendBye = false)
+                }
+                else -> Unit
             }
         }
 
@@ -630,14 +725,43 @@ object VideoStreamer {
         override fun onRenegotiationNeeded() {}
     }
 
-    /** Cierra el peer de un espectador (bye suyo, fallo ICE o reemplazo). */
+    /** Solo en el hilo de video. */
+    private fun scheduleDisconnectClose(viewerId: String) {
+        if (disconnectTimers.containsKey(viewerId)) return
+        if (!peers.containsKey(viewerId)) return
+        disconnectTimers[viewerId] = executor.schedule(
+            {
+                try {
+                    disconnectTimers.remove(viewerId)
+                    Log.w(
+                        TAG,
+                        "Espectador $viewerId desconectado " +
+                            "${DISCONNECT_GRACE_MS / 1000}s: se cierra su peer"
+                    )
+                    closePeer(viewerId, sendBye = false)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Fallo cerrando peer desconectado", e)
+                }
+            },
+            DISCONNECT_GRACE_MS,
+            TimeUnit.MILLISECONDS
+        )
+    }
+
+    /** Solo en el hilo de video. */
+    private fun cancelDisconnectTimer(viewerId: String) {
+        disconnectTimers.remove(viewerId)?.cancel(false)
+    }
+
+    /**
+     * Cierra el peer de un espectador (bye suyo, fallo ICE, desconexión
+     * prolongada o reemplazo). Solo en el hilo de video; el dispose que
+     * puede bloquear ya no toca la UI.
+     */
     private fun closePeer(viewerId: String, sendBye: Boolean) {
-        val pc: PeerConnection?
-        synchronized(lock) {
-            pc = peers.remove(viewerId)
-            if (pc != null) publishStatusLocked()
-        }
-        if (pc == null) return
+        cancelDisconnectTimer(viewerId)
+        val pc = peers.remove(viewerId) ?: return
+        publishStatus()
         if (sendBye) sendBye(viewerId)
         try {
             pc.close()
@@ -650,10 +774,12 @@ object VideoStreamer {
         notifyState()
     }
 
-    /** Con [lock] tomado. */
-    private fun closeAllPeersLocked(sendBye: Boolean) {
+    /** Solo en el hilo de video. */
+    private fun closeAllPeers(sendBye: Boolean) {
         val current = peers.toMap()
         peers.clear()
+        disconnectTimers.values.forEach { it.cancel(false) }
+        disconnectTimers.clear()
         for ((viewerId, pc) in current) {
             if (sendBye) sendBye(viewerId)
             try {
@@ -688,12 +814,20 @@ object VideoStreamer {
         sender(json)
     }
 
-    /** Tope ~2 Mbps por espectador vía parámetros del RtpSender. */
+    /** Tope de bitrate por espectador vía parámetros del RtpSender. */
     private fun applyBitrateCap(sender: RtpSender) {
         try {
             val params = sender.parameters
             if (params.encodings.isEmpty()) return
-            params.encodings.forEach { it.maxBitrateBps = MAX_BITRATE_BPS }
+            params.encodings.forEach {
+                it.maxBitrateBps = MAX_BITRATE_BPS
+                it.maxFramerate = CAPTURE_FPS
+            }
+            // Si el codificador no da abasto (celular caliente, cámara
+            // trasera con mucho detalle), que baje resolución antes que
+            // acumular frames y saturar la app.
+            params.degradationPreference =
+                org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             if (!sender.setParameters(params)) {
                 Log.w(TAG, "setParameters rechazó el tope de bitrate")
             }
@@ -702,10 +836,44 @@ object VideoStreamer {
         }
     }
 
+    /**
+     * Fábrica de codificadores que solo ofrece H.264 cuando hay
+     * codificador de hardware. Motivo (cuelgue v1.2, cámara trasera
+     * ~1 min): la oferta por defecto pone VP8 primero y Chrome lo acepta,
+     * así que el celular codificaba por SOFTWARE (libvpx) a 720x1280@30
+     * por cada espectador; con la trasera (más resolución real, detalle y
+     * ruido) la CPU se saturaba, subía el calor y la app dejaba de
+     * responder. H.264 en Android casi siempre va por hardware
+     * (MediaCodec) y Chrome/dashboard lo reproducen sin problema. Si el
+     * celular no anuncia H.264, se deja la lista completa como respaldo.
+     */
+    private class H264PreferredEncoderFactory(egl: EglBase) :
+        VideoEncoderFactory {
+        private val delegate = DefaultVideoEncoderFactory(
+            egl.eglBaseContext, true, true
+        )
+
+        override fun createEncoder(info: VideoCodecInfo): VideoEncoder? =
+            delegate.createEncoder(info)
+
+        override fun getSupportedCodecs(): Array<VideoCodecInfo> {
+            val all = delegate.supportedCodecs
+            val h264 = all.filter {
+                it.name.equals("H264", ignoreCase = true)
+            }
+            if (h264.isEmpty()) {
+                Log.w(TAG, "Sin codificador H.264: se ofrece todo")
+                return all
+            }
+            Log.i(TAG, "Codificadores ofrecidos: solo H.264 (hardware)")
+            return h264.toTypedArray()
+        }
+    }
+
     // --------------------------------------------------------------- Estado
 
-    /** Con [lock] tomado: texto de estado + conteo para la UI. */
-    private fun publishStatusLocked() {
+    /** Solo en el hilo de video: texto de estado + conteo para la UI. */
+    private fun publishStatus() {
         BridgeState.videoViewers = peers.size
         BridgeState.videoActive = mode != Mode.OFF
         val camera = if (frontCamera) "frontal" else "trasera"
@@ -721,7 +889,7 @@ object VideoStreamer {
         }
     }
 
-    private fun setErrorLocked(message: String) {
+    private fun setError(message: String) {
         BridgeState.videoStatus = message
         BridgeState.videoActive = false
     }
@@ -735,8 +903,18 @@ object VideoStreamer {
     private const val STUN_URL = "stun:stun.l.google.com:19302"
     private const val VIDEO_TRACK_ID = "wristwave-video"
     private const val STREAM_ID = "wristwave-stream"
-    private const val CAPTURE_WIDTH = 720
-    private const val CAPTURE_HEIGHT = 1280
-    private const val CAPTURE_FPS = 30
-    private const val MAX_BITRATE_BPS = 2_000_000
+
+    // 540x960@24 (antes 720x1280@30): en el panel del Live se ve igual de
+    // bien y el codificador + vista previa dejan de saturar CPU/GPU tras
+    // minutos, que era parte del cuelgue.
+    private const val CAPTURE_WIDTH = 540
+    private const val CAPTURE_HEIGHT = 960
+    private const val CAPTURE_FPS = 24
+    private const val MAX_BITRATE_BPS = 1_200_000
+
+    /** Dashboard + /live + uno extra; más codificadores = más calor. */
+    private const val MAX_VIEWERS = 3
+
+    /** Gracia antes de cerrar un peer en DISCONNECTED. */
+    private const val DISCONNECT_GRACE_MS = 10_000L
 }

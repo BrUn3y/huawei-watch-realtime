@@ -130,13 +130,13 @@ stops the camera orbit.
 
 ### Live video (optional, WebRTC)
 
-The Android app (v1.2) also has a **Stream video** switch, **off by
+The Android app (v1.2.1) also has a **Stream video** switch, **off by
 default**. While it is on (camera permission granted, bridge running), the
 phone streams its camera in real time over **WebRTC**: the server only
 relays signaling (`offer`/`answer`/ICE over the same WebSocket), media
 flows peer-to-peer between phone and each dashboard/`/live` viewer
-(720×1280 @ 30 fps, ~2 Mbps cap per viewer, front/back camera switchable,
-no audio). In the dashboard and `/live` the video takes the map's panel as
+(540×960 @ 24 fps H.264 hardware encoding, ~1.2 Mbps cap per viewer,
+front/back camera switchable, no audio). In the dashboard and `/live` the video takes the map's panel as
 the protagonist, with the map shrunk to a corner thumbnail when location
 sharing is also on; turning the switch off removes the video instantly and
 the map takes the panel back. A **Live preview** screen in the app shows
@@ -147,7 +147,8 @@ local-only and nothing is transmitted.
 Honest limits: signaling uses a public STUN server but **no TURN**, so
 video works on the same network and most home connections, but can fail
 behind strict NAT/CGNAT (typical mobile data). Each extra viewer costs the
-phone another peer connection (bandwidth, battery, heat). And the privacy
+phone another peer connection (bandwidth, battery, heat), so the app caps
+viewers at 3 and closes peers that stay disconnected. And the privacy
 warning doubles: with no authentication yet, **do not deploy this server
 publicly without a private key** — anyone with the link could watch your
 video and location.

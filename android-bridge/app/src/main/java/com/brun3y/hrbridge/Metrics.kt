@@ -121,6 +121,9 @@ class MetricsEngine(profile: Profile) {
     private var sumBpm = 0L
     private var minBpm: Int? = null
     private var maxBpm: Int? = null
+    // Histograma de BPM (0..300) para el percentil 5 sin ordenar todas
+    // las muestras en cada snapshot (~1/s, sesión larga = miles).
+    private val bpmHistogram = IntArray(301)
 
     // Recuperación cardíaca (HRR60): pico sostenido -> caída >= 15 bpm.
     private var peakBpm: Int? = null
@@ -150,6 +153,7 @@ class MetricsEngine(profile: Profile) {
         zoneSeconds = DoubleArray(5)
         edwards = 0.0; banister = 0.0; kcal = 0.0
         sumBpm = 0; minBpm = null; maxBpm = null
+        bpmHistogram.fill(0)
         peakBpm = null; peakTs = 0; holdStartTs = null; holdSecSaved = 0.0
         measuringPeakBpm = null; measuringPeakTs = 0; lastHrr = null
     }
@@ -163,6 +167,7 @@ class MetricsEngine(profile: Profile) {
         }
         samples.add(bpm to ts)
         sumBpm += bpm
+        if (bpm in bpmHistogram.indices) bpmHistogram[bpm]++
         minBpm = minBpm?.let { min(it, bpm) } ?: bpm
         maxBpm = maxBpm?.let { max(it, bpm) } ?: bpm
         updateHrr(bpm, ts)
@@ -250,8 +255,19 @@ class MetricsEngine(profile: Profile) {
         }
 
         val restSession: Int? = if (n > 0) {
-            val sorted = samples.map { it.first }.sorted()
-            sorted[max(0, ceil(0.05 * n).toInt() - 1)] // percentil 5
+            // Percentil 5 desde el histograma: primer BPM cuyo acumulado
+            // alcanza el rango buscado (mismo criterio que ordenar).
+            val rank = max(1, ceil(0.05 * n).toInt())
+            var acc = 0
+            var value = last?.first ?: 0
+            for (bpm in bpmHistogram.indices) {
+                acc += bpmHistogram[bpm]
+                if (acc >= rank) {
+                    value = bpm
+                    break
+                }
+            }
+            value
         } else null
 
         return MetricsSnapshot(

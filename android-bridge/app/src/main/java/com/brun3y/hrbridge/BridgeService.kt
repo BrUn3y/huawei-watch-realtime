@@ -127,6 +127,12 @@ class BridgeService : Service() {
     // --- Video WebRTC (opcional) ---
     private var shareVideo = false
 
+    // Última notificación posteada: publishState llega con cada muestra
+    // (~1/s) y repostear la notificación a ese ritmo es trabajo IPC
+    // innecesario que, con video transmitiendo, suma a la saturación.
+    @Volatile private var lastNotificationAt = 0L
+    @Volatile private var lastNotificationText = ""
+
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!running) return
@@ -206,9 +212,14 @@ class BridgeService : Service() {
                     startForegroundWithNotification()
                     startVideoStreaming()
                 } else {
-                    // Anunciar off antes de soltar la cámara y el tipo FGS.
-                    sendVideoState(false)
-                    VideoStreamer.stopStreaming()
+                    // El "video off" se anuncia al terminar de cerrar en
+                    // el hilo de video (callback), para que nunca se cruce
+                    // con un arranque aún encolado. El tipo FGS se reafirma
+                    // ya: la cámara se está apagando.
+                    VideoStreamer.stopStreaming {
+                        sendVideoState(false)
+                        publishState()
+                    }
                     startForegroundWithNotification()
                 }
                 publishState()
@@ -834,11 +845,14 @@ class BridgeService : Service() {
         }
         val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val front = prefs.getBoolean(KEY_VIDEO_FRONT, true)
-        if (VideoStreamer.startStreaming(this, front)) {
-            sendVideoState(true)
+        // Asíncrono en el hilo de video: abrir la cámara ya no bloquea el
+        // hilo principal (parte del arreglo ANR v1.2.1). El anuncio sale
+        // del callback, solo si la captura quedó transmitiendo.
+        VideoStreamer.startStreaming(this, front) { ok ->
+            if (ok) sendVideoState(true)
+            // Si falló, VideoStreamer ya dejó el error en BridgeState.
+            publishState()
         }
-        // Si falló, VideoStreamer ya dejó el error en BridgeState.
-        publishState()
     }
 
     /** Acepta ws://, wss://, http(s):// o solo el host (asume wss://). */
@@ -872,10 +886,21 @@ class BridgeService : Service() {
     private fun publishState() {
         BridgeState.status = statusText()
         BridgeState.notifyChanged()
-        if (running) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.notify(NOTIF_ID, buildNotification())
+        if (!running) return
+        // Notificación como máximo cada 5 s, o al instante si cambió el
+        // texto de estado/espectadores (el BPM solo no la repostea).
+        val now = System.currentTimeMillis()
+        val text = "${statusText()}|${VideoStreamer.isStreaming}|" +
+            "${BridgeState.videoViewers}"
+        if (text == lastNotificationText &&
+            now - lastNotificationAt < NOTIFICATION_MIN_INTERVAL_MS
+        ) {
+            return
         }
+        lastNotificationText = text
+        lastNotificationAt = now
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(NOTIF_ID, buildNotification())
     }
 
     private fun createNotificationChannel() {
@@ -939,13 +964,16 @@ class BridgeService : Service() {
 
     private fun stopEverything() {
         if (shareLocation) sendLocationOff()
-        // Anunciar video off (y bye a cada espectador) antes de cerrar el
-        // WebSocket. Si la vista previa local está abierta, la captura
-        // sigue solo para encuadrar; no se transmite nada más.
-        if (VideoStreamer.isStreaming) sendVideoState(false)
-        VideoStreamer.stopStreaming()
-        VideoStreamer.signalSender = null
-        VideoStreamer.onStateChanged = null
+        // Anunciar video off y cerrar espectadores en el hilo de video,
+        // sin bloquear el principal. Los hooks no se anulan aquí: el
+        // cierre encolado aún los necesita para mandar los "bye", y el
+        // próximo arranque los reinyecta (sendJson sin socket no envía).
+        // Si la vista previa local está abierta, la captura sigue solo
+        // para encuadrar; no se transmite nada más.
+        val wasStreaming = VideoStreamer.isStreaming
+        VideoStreamer.stopStreaming {
+            if (wasStreaming) sendVideoState(false)
+        }
         running = false
         handler.removeCallbacksAndMessages(null)
         stopScan()
@@ -987,6 +1015,7 @@ class BridgeService : Service() {
         // mapa desaparecía del dashboard en menos de un minuto.
         private const val LOCATION_MIN_DISTANCE_M = 0f
         private const val LOCATION_HEARTBEAT_MS = 10_000L
+        private const val NOTIFICATION_MIN_INTERVAL_MS = 5_000L
 
         private const val WATCH_NAME_PREFIX = "HUAWEI WATCH HR"
         private const val FALLBACK_WAIT_MS = 4_000L
