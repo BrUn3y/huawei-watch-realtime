@@ -94,11 +94,13 @@ uses Leaflet + OpenStreetMap. The live view uses MapLibre with dark
 CARTO/OpenStreetMap tiles, raised buildings and a slowly orbiting, tilted
 camera. Without WebGL it uses a tilted raster-map fallback; without network
 access, the available sensor readings remain visible.
-Map libraries load on demand. Turning the switch off sends
+Map libraries load on demand. The app re-sends the last known position
+every 10 s (heartbeat), keeping the map visible when the phone is standing
+still indoors and GPS stops delivering updates. Turning the switch off sends
 `state:"off"` and the map disappears immediately. The dashboard hides the
-location panel after 30 s without GPS updates. The live view keeps the last
+location panel after 60 s without GPS updates. The live view keeps the last
 shared point while heart-rate readings continue; it clears the panel when
-both streams go quiet for 30 s. Raw coordinates and accuracy values are
+both streams go quiet for 60 s. Raw coordinates and accuracy values are
 not displayed in the live view.
 Coordinates are never
 exposed on `/health` (only timestamps), but remember there is still no

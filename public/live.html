@@ -1214,8 +1214,8 @@ function updateLocationFreshness() {
 
 function refreshEnvironment() {
   const now = Date.now();
-  const phoneQuiet = !lastSampleAt || now - lastSampleAt >= 30000;
-  if (lastLocationAt && now - lastLocationAt >= 30000 && phoneQuiet) {
+  const phoneQuiet = !lastSampleAt || now - lastSampleAt >= 60000;
+  if (lastLocationAt && now - lastLocationAt >= 60000 && phoneQuiet) {
     hideLocation();
   } else if (lastLocationAt) {
     // A stationary phone can keep streaming HR without a new GPS fix.
