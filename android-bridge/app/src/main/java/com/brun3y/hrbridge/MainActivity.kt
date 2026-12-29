@@ -101,6 +101,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pvMax: TextView
     private lateinit var pvKcal: TextView
     private var previewOpen = false
+    // Apertura de vista previa en curso (la cámara arranca async en el
+    // hilo de video): evita aperturas dobles y cierres que se crucen.
+    private var previewOpening = false
+    private var previewGeneration = 0
+
+    // Coalescencia de refresh(): llega ~1 vez/s por muestra, pero también
+    // por cada cambio de estado de video/ubicación; con video en vivo la
+    // UI no necesita más de 2 refrescos/s.
+    private var lastRefreshAt = 0L
+    private var refreshScheduled = false
+    private val zoneBarFractions = FloatArray(5) { -1f }
 
     // Solo existen en layout-land (modo horizontal estilo dashboard); en
     // vertical son null y todo su uso va protegido.
@@ -221,7 +232,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        BridgeState.listener = { runOnUiThread { refresh() } }
+        BridgeState.listener = { runOnUiThread { requestRefresh() } }
         refresh()
     }
 
@@ -229,7 +240,7 @@ class MainActivity : AppCompatActivity() {
         // La vista previa se cierra al salir de la app o girar: si era solo
         // encuadre local, la cámara se apaga (privacidad); si se está
         // transmitiendo, el video sigue en el servicio sin la previa.
-        if (previewOpen) closePreview()
+        if (previewOpen || previewOpening) closePreview()
         BridgeState.listener = null
         stopBeat()
         colorAnimator?.cancel()
@@ -237,7 +248,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (previewOpen) closePreview()
+        if (previewOpen || previewOpening) closePreview()
         super.onDestroy()
     }
 
@@ -446,7 +457,41 @@ class MainActivity : AppCompatActivity() {
         else String.format(Locale.US, "%02d:%02d", mm, ss)
     }
 
+    /**
+     * Refresco coalescido: como máximo cada 500 ms. Las llamadas directas
+     * a refresh() (toques del usuario) siguen siendo inmediatas.
+     */
+    private fun requestRefresh() {
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastRefreshAt
+        if (elapsed >= REFRESH_MIN_INTERVAL_MS) {
+            refresh()
+            return
+        }
+        if (refreshScheduled) return
+        refreshScheduled = true
+        window.decorView.postDelayed({
+            refreshScheduled = false
+            refresh()
+        }, REFRESH_MIN_INTERVAL_MS - elapsed)
+    }
+
     private fun refresh() {
+        lastRefreshAt = System.currentTimeMillis()
+        // Con la vista previa abierta, la pantalla principal queda tapada:
+        // solo se actualiza la maqueta Live (y el historial que alimenta
+        // su gráfica), no las 13 tarjetas ni las barras de zona.
+        if (previewOpen) {
+            val m = BridgeState.metrics
+            val zi = m?.zoneIndex
+            if (zi != null && BridgeState.bpm != null) {
+                transitionZoneColor(Color.parseColor(ZONE_COLORS[zi]))
+            }
+            updateHistory(BridgeState.bpm, m)
+            refreshVideoStatus()
+            refreshPreview()
+            return
+        }
         btnToggle.setText(if (BridgeState.running) R.string.btn_stop else R.string.btn_start)
         val bpm = BridgeState.bpm
         tvBpm.text = bpm?.toString() ?: "--"
@@ -498,9 +543,13 @@ class MainActivity : AppCompatActivity() {
         if (now - lastHistoryTs < 800L) return
         lastHistoryTs = now
         history.add(now to bpm)
-        val cutoff = now - HrChartView.WINDOW_MS - 60_000L
-        while (history.isNotEmpty() && history.first().first < cutoff) {
-            history.removeAt(0)
+        // Poda por lotes: removeAt(0) en cada muestra desplaza toda la
+        // lista; solo se poda cuando sobran ~2 min de muestras.
+        if (history.size > HISTORY_MAX_SAMPLES) {
+            val cutoff = now - HrChartView.WINDOW_MS - 60_000L
+            var drop = 0
+            while (drop < history.size && history[drop].first < cutoff) drop++
+            if (drop > 0) history.subList(0, drop).clear()
         }
     }
 
@@ -545,10 +594,17 @@ class MainActivity : AppCompatActivity() {
         val total = seconds.sum()
         seconds.forEachIndexed { i, sec ->
             zoneTimeViews[i].text = fmtClock(sec)
+            val fraction = if (total > 0) (sec / total).toFloat() else 0f
+            // Solo tocar el layout si el ancho cambió de verdad: post{} +
+            // layoutParams cada segundo forzaba pasadas de layout con el
+            // video transmitiendo.
+            if (kotlin.math.abs(fraction - zoneBarFractions[i]) < 0.002f) {
+                return@forEachIndexed
+            }
+            zoneBarFractions[i] = fraction
             val fill = zoneBarFills[i]
             fill.post {
                 val trackWidth = (fill.parent as? View)?.width ?: 0
-                val fraction = if (total > 0) (sec / total).toFloat() else 0f
                 val params = fill.layoutParams
                 params.width = (trackWidth * fraction).toInt()
                 fill.layoutParams = params
@@ -567,7 +623,9 @@ class MainActivity : AppCompatActivity() {
         tvZone.backgroundTintList = ColorStateList.valueOf(color)
         btnToggle.backgroundTintList = ColorStateList.valueOf(color)
         gaugeView?.setColor(color)
-        hrChart.setData(history, color)
+        // La gráfica se tiñe en refresh() (~1/s), no en cada frame de la
+        // animación de color: redibujar la curva 36 veces por transición
+        // competía con la vista previa de video.
     }
 
     private fun transitionZoneColor(target: Int) {
@@ -728,8 +786,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshLocationStatus() {
-        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(BridgeService.KEY_SHARE_LOCATION, false)
+        // BridgeState ya trae la intención vigente: no leer prefs en
+        // cada refresco.
+        val enabled = BridgeState.shareLocation
         if (swShareLocation.isChecked != enabled) {
             syncingLocationSwitch = true
             swShareLocation.isChecked = enabled
@@ -794,8 +853,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshVideoStatus() {
-        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(BridgeService.KEY_SHARE_VIDEO, false)
+        val enabled = BridgeState.shareVideo
         if (swShareVideo.isChecked != enabled) {
             syncingVideoSwitch = true
             swShareVideo.isChecked = enabled
@@ -866,33 +924,62 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openPreview() {
-        if (!VideoStreamer.isStreaming) {
-            val front = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean(BridgeService.KEY_VIDEO_FRONT, true)
-            if (!VideoStreamer.startPreviewOnly(this, front)) {
-                Toast.makeText(
-                    this,
-                    BridgeState.videoStatus ?: "No se pudo abrir la cámara",
-                    Toast.LENGTH_LONG
-                ).show()
-                refresh()
-                return
+        if (previewOpen || previewOpening) return
+        previewOpening = true
+        val generation = ++previewGeneration
+        val front = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(BridgeService.KEY_VIDEO_FRONT, true)
+        // La cámara arranca en el hilo de video (async): abrir la previa
+        // ya no bloquea la UI aunque el HAL tarde. Si Bruney cierra o
+        // gira mientras tanto, la generación invalida este resultado.
+        VideoStreamer.startPreviewOnly(this, front) { started ->
+            runOnUiThread {
+                if (generation != previewGeneration) return@runOnUiThread
+                if (!started) {
+                    previewOpening = false
+                    Toast.makeText(
+                        this,
+                        BridgeState.videoStatus ?: "No se pudo abrir la cámara",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    refresh()
+                    return@runOnUiThread
+                }
+                VideoStreamer.attachPreview(previewRenderer) { attached ->
+                    runOnUiThread {
+                        if (generation != previewGeneration) {
+                            return@runOnUiThread
+                        }
+                        previewOpening = false
+                        if (!attached) {
+                            Toast.makeText(
+                                this, "No se pudo mostrar la cámara",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            VideoStreamer.stopPreviewOnly()
+                            refresh()
+                            return@runOnUiThread
+                        }
+                        previewOpen = true
+                        previewOverlay.visibility = View.VISIBLE
+                        stopBeat()
+                        refresh()
+                    }
+                }
             }
         }
-        previewOpen = true
-        previewOverlay.visibility = View.VISIBLE
-        if (!VideoStreamer.attachPreview(previewRenderer)) {
-            Toast.makeText(
-                this, "No se pudo mostrar la cámara", Toast.LENGTH_LONG
-            ).show()
-            closePreview()
-            return
-        }
-        refresh()
     }
 
     private fun closePreview() {
-        if (!previewOpen) return
+        previewGeneration++
+        previewOpening = false
+        if (!previewOpen) {
+            // Apertura cancelada a mitad: si quedó captura local sin
+            // previa, apagarla (si transmite, stopPreviewOnly no toca).
+            VideoStreamer.detachPreview(previewRenderer)
+            VideoStreamer.stopPreviewOnly()
+            return
+        }
         previewOpen = false
         // Liberar el renderer (init/release van en pareja) y, si era solo
         // encuadre local, apagar la cámara. Si se transmite, no se toca.
@@ -1196,6 +1283,9 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_LOCATION = 1003
         private const val REQ_VIDEO_CAMERA = 1004
         private const val REQ_CAMERA_PREVIEW = 1005
+        private const val REFRESH_MIN_INTERVAL_MS = 500L
+        // ~13 min a 1 muestra/s: ventana de gráfica (10 min) + margen.
+        private const val HISTORY_MAX_SAMPLES = 800
 
         // Mismos nombres/colores de zona que el dashboard.
         private val ZONE_NAMES = listOf(
