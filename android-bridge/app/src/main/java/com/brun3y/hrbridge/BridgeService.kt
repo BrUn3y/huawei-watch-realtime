@@ -599,9 +599,30 @@ class BridgeService : Service() {
             Log.i(TAG, "Sin sensor de temperatura ambiente en este celular")
         }
         BridgeState.notifyChanged()
+        // Heartbeat: quieto en interiores, GPS/red dejan de entregar updates
+        // y el dashboard oculta el mapa tras 30 s sin datos frescos. Reenviar
+        // la última posición conocida cada 10 s mantiene el mapa vivo sin
+        // inventar movimiento (mismas coordenadas, ts nuevo).
+        handler.removeCallbacks(locationHeartbeat)
+        handler.postDelayed(locationHeartbeat, LOCATION_HEARTBEAT_MS)
+    }
+
+    private val locationHeartbeat = object : Runnable {
+        override fun run() {
+            if (!running || !shareLocation) return
+            lastLocationJson?.let { last ->
+                val json = JSONObject(last.toString())
+                    .put("ts", System.currentTimeMillis())
+                lastLocationJson = json
+                sendJson(json)
+            }
+            lastEnvJson?.let { sendJson(it) }
+            handler.postDelayed(this, LOCATION_HEARTBEAT_MS)
+        }
     }
 
     private fun stopLocationUpdates() {
+        handler.removeCallbacks(locationHeartbeat)
         try {
             locationManager?.removeUpdates(locationListener)
         } catch (_: Exception) {
@@ -812,7 +833,10 @@ class BridgeService : Service() {
         const val EXTRA_SHARE_LOCATION = "extra_share_location"
 
         private const val LOCATION_INTERVAL_MS = 2_000L
-        private const val LOCATION_MIN_DISTANCE_M = 2f
+        // 0 m: con distancia mínima, estando quieto no llegan updates y el
+        // mapa desaparecía del dashboard en menos de un minuto.
+        private const val LOCATION_MIN_DISTANCE_M = 0f
+        private const val LOCATION_HEARTBEAT_MS = 10_000L
 
         private const val WATCH_NAME_PREFIX = "HUAWEI WATCH HR"
         private const val FALLBACK_WAIT_MS = 4_000L

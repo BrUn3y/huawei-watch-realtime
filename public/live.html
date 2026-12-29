@@ -814,14 +814,14 @@ function connect() {
 connect();
 
 // Badge LIVE pulsante solo con señal fresca; sin señal se apaga (gris).
-// La ubicación se oculta si deja de llegar por más de 30 s.
+// La ubicación se oculta si deja de llegar por más de 60 s.
 setInterval(() => {
   const badge = $('liveBadge');
   const fresh = lastSampleAt && Date.now() - lastSampleAt < 6000;
   badge.classList.toggle('stale', !fresh);
   badge.classList.toggle('sim', !!fresh && simulated);
   $('liveText').textContent = fresh && simulated ? 'SIMULADO' : 'EN VIVO';
-  if (lastLocationAt && Date.now() - lastLocationAt > 30000) hideLocation();
+  if (lastLocationAt && Date.now() - lastLocationAt > 60000) hideLocation();
   if (lastEnvAt && Date.now() - lastEnvAt > 120000) {
     $('envTemp').textContent = '—';
     lastEnvAt = 0;
