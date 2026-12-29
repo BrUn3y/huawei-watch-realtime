@@ -238,6 +238,15 @@ object VideoStreamer {
      */
     private fun ensureCapture(context: Context, front: Boolean): Boolean {
         if (localTrack != null) return true
+        // Una sola captura en el proceso: si Instagram Live tiene la
+        // cámara, el video WebRTC espera a que se detenga ese envío.
+        if (!CameraOwner.acquire(CameraOwner.Owner.WEBRTC)) {
+            setError(
+                "La cámara está en uso por Instagram Live: " +
+                    "detén ese envío primero"
+            )
+            return false
+        }
         val ctx = context.applicationContext
         appContext = ctx
         frontCamera = front
@@ -487,6 +496,7 @@ object VideoStreamer {
                 notifyState()
             }
         }
+        CameraOwner.release(CameraOwner.Owner.WEBRTC)
     }
 
     private fun persistFrontCamera(context: Context) {

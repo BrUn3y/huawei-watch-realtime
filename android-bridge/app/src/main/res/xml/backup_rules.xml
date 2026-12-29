@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Credenciales de Instagram Live fuera de copias de seguridad:
+     viven cifradas en noBackupFilesDir y además se excluyen aquí. -->
+<full-backup-content>
+    <exclude domain="file" path="ig_profiles.enc" />
+    <exclude domain="file" path="ig_profiles.enc.tmp" />
+</full-backup-content>

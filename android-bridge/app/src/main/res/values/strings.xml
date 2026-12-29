@@ -73,4 +73,27 @@
         <item>Hombre</item>
         <item>Mujer</item>
     </string-array>
+
+    <!-- Instagram Live (RTMPS directo, sin servidor) -->
+    <string name="section_instagram">Instagram Live</string>
+    <string name="ig_note">Transmite cámara + BPM + zona + gráfica directo a Instagram por RTMPS, sin servidor ni computadora. Obtén la URL y la clave en Live Producer (Chrome en modo escritorio, sesión de práctica para probar). La clave se renueva cada vez que se usa: pega la nueva antes de cada directo.</string>
+    <string name="ig_profile_label">Perfil guardado</string>
+    <string name="ig_profile_none">Sin guardar (solo esta sesión)</string>
+    <string name="ig_name_hint">Nombre del perfil (ej. Cuenta principal)</string>
+    <string name="ig_url_hint">rtmps://… (URL de Live Producer)</string>
+    <string name="ig_key_hint">Clave de transmisión</string>
+    <string name="ig_save_credentials">Guardar credenciales en este teléfono</string>
+    <string name="ig_save_note">Se guardan cifradas en el teléfono (AES-GCM + Android Keystore), fuera de copias de seguridad. La clave se muestra enmascarada.</string>
+    <string name="ig_btn_send">Enviar señal</string>
+    <string name="ig_btn_stop_sending">Detener envío</string>
+    <string name="ig_btn_delete_profile">Eliminar perfil</string>
+    <string name="ig_btn_switch_camera">Cambiar cámara</string>
+    <string name="ig_status_off">Instagram Live apagado: no se envía nada</string>
+    <string name="ig_guide">Al llegar la señal, pulsa «Iniciar directo» en Live Producer para hacerla pública. Al terminar, finaliza primero en Instagram y luego detén el envío aquí.</string>
+    <string name="ig_invalid_url">La URL debe ser RTMPS de Live Producer (rtmps://…)</string>
+    <string name="ig_missing_key">Pega la clave de transmisión de Live Producer</string>
+    <string name="ig_saved_format">Perfil «%1$s» guardado</string>
+    <string name="ig_deleted_format">Perfil «%1$s» eliminado</string>
+    <string name="ig_no_camera_permission">Sin permiso de cámara no se puede enviar a Instagram</string>
+    <string name="ig_need_bridge">Primero pulsa Iniciar (la sesión del reloj puede ir sin URL de servidor)</string>
 </resources>

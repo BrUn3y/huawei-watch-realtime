@@ -20,6 +20,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.SurfaceView
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.AdapterView
@@ -80,6 +81,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvVideoStatus: TextView
     private lateinit var btnSwitchCamera: Button
     private var syncingVideoSwitch = false
+    // Instagram Live (solo vertical; en horizontal son null).
+    private var spIgProfile: Spinner? = null
+    private var etIgName: EditText? = null
+    private var etIgUrl: EditText? = null
+    private var etIgKey: EditText? = null
+    private var swIgSave: Switch? = null
+    private var tvIgStatus: TextView? = null
+    private var btnIgToggle: Button? = null
+    private var igPreview: SurfaceView? = null
+    private var igProfiles: List<IgCredentialStore.Profile> = emptyList()
+    private var igSelectedId: String? = null
+    private var syncingIgSpinner = false
+
     private lateinit var btnSettingsHeader: TextView
     private lateinit var settingsContent: LinearLayout
     private var settingsExpanded = false
@@ -173,6 +187,14 @@ class MainActivity : AppCompatActivity() {
         swShareVideo = findViewById(R.id.swShareVideo)
         tvVideoStatus = findViewById(R.id.tvVideoStatus)
         btnSwitchCamera = findViewById(R.id.btnSwitchCamera)
+        spIgProfile = findViewById(R.id.spIgProfile)
+        etIgName = findViewById(R.id.etIgName)
+        etIgUrl = findViewById(R.id.etIgUrl)
+        etIgKey = findViewById(R.id.etIgKey)
+        swIgSave = findViewById(R.id.swIgSave)
+        tvIgStatus = findViewById(R.id.tvIgStatus)
+        btnIgToggle = findViewById(R.id.btnIgToggle)
+        igPreview = findViewById(R.id.igPreview)
         btnSettingsHeader = findViewById(R.id.btnSettingsHeader)
         settingsContent = findViewById(R.id.settingsContent)
         previewOverlay = findViewById(R.id.previewOverlay)
@@ -206,6 +228,7 @@ class MainActivity : AppCompatActivity() {
         setupSettings()
         setupLocationSwitch()
         setupVideoSwitch()
+        setupInstagram()
         setupPreview()
         setupSettingsCollapse()
         applyZoneColor(currentColor)
@@ -526,6 +549,7 @@ class MainActivity : AppCompatActivity() {
         updateZoneBars(m)
         refreshLocationStatus()
         refreshVideoStatus()
+        refreshIgStatus()
         if (previewOpen) refreshPreview()
     }
 
@@ -878,6 +902,160 @@ class MainActivity : AppCompatActivity() {
         btnPreviewSwitchCamera.text = cameraLabel
     }
 
+    // ---------------------------------------------------- Instagram Live
+
+    /**
+     * Sección Instagram Live (solo vertical): perfiles guardados cifrados,
+     * credenciales de sesión sin guardar, Enviar señal / Detener envío.
+     * La clave se muestra enmascarada (campo password) y nunca se registra.
+     */
+    private fun setupInstagram() {
+        val spinner = spIgProfile ?: return
+        reloadIgProfiles(selectId = null)
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?, view: View?, position: Int, id: Long
+            ) {
+                if (syncingIgSpinner) return
+                val profile = igProfiles.getOrNull(position - 1)
+                igSelectedId = profile?.id
+                if (profile != null) {
+                    etIgName?.setText(profile.name)
+                    etIgUrl?.setText(profile.url)
+                    etIgKey?.setText(profile.key)
+                    swIgSave?.isChecked = true
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        btnIgToggle?.setOnClickListener {
+            if (InstagramLiveStreamer.isActive) {
+                val intent = Intent(this, BridgeService::class.java)
+                    .setAction(BridgeService.ACTION_STOP_IG)
+                ContextCompat.startForegroundService(this, intent)
+                igPreview?.let { InstagramLiveStreamer.detachPreview(it) }
+                refresh()
+            } else if (!hasCameraPermission()) {
+                ActivityCompat.requestPermissions(
+                    this, arrayOf(Manifest.permission.CAMERA), REQ_IG_CAMERA
+                )
+            } else {
+                startInstagramSending()
+            }
+        }
+        findViewById<Button>(R.id.btnIgSwitchCamera)?.setOnClickListener {
+            InstagramLiveStreamer.switchCamera(this)
+            refresh()
+        }
+        findViewById<Button>(R.id.btnIgDelete)?.setOnClickListener {
+            val profile = igProfiles.firstOrNull { it.id == igSelectedId }
+                ?: return@setOnClickListener
+            IgCredentialStore.delete(this, profile.id)
+            Toast.makeText(
+                this,
+                getString(R.string.ig_deleted_format, profile.name),
+                Toast.LENGTH_SHORT
+            ).show()
+            etIgName?.setText("")
+            etIgUrl?.setText("")
+            etIgKey?.setText("")
+            reloadIgProfiles(selectId = null)
+            refresh()
+        }
+    }
+
+    private fun reloadIgProfiles(selectId: String?) {
+        val spinner = spIgProfile ?: return
+        igProfiles = IgCredentialStore.list(this)
+        val names = listOf(getString(R.string.ig_profile_none)) +
+            igProfiles.map { it.name }
+        syncingIgSpinner = true
+        spinner.adapter = ArrayAdapter(
+            this, R.layout.spinner_item, names
+        ).apply {
+            setDropDownViewResource(R.layout.spinner_dropdown)
+        }
+        val index = igProfiles.indexOfFirst { it.id == selectId }
+        spinner.setSelection(if (index >= 0) index + 1 else 0)
+        igSelectedId = if (index >= 0) selectId else null
+        syncingIgSpinner = false
+    }
+
+    private fun startInstagramSending() {
+        if (!BridgeState.running) {
+            Toast.makeText(this, R.string.ig_need_bridge, Toast.LENGTH_LONG)
+                .show()
+            return
+        }
+        val url = etIgUrl?.text?.toString()?.trim().orEmpty()
+        val key = etIgKey?.text?.toString()?.trim().orEmpty()
+        if (!IgCredentialStore.isValidRtmpsUrl(url)) {
+            Toast.makeText(this, R.string.ig_invalid_url, Toast.LENGTH_LONG)
+                .show()
+            return
+        }
+        if (key.isEmpty()) {
+            Toast.makeText(this, R.string.ig_missing_key, Toast.LENGTH_LONG)
+                .show()
+            return
+        }
+        val save = swIgSave?.isChecked == true
+        val intent = Intent(this, BridgeService::class.java)
+            .setAction(BridgeService.ACTION_START_IG)
+        if (save) {
+            val name = etIgName?.text?.toString()?.trim()
+                ?.ifEmpty { "Cuenta principal" } ?: "Cuenta principal"
+            // Reemplazar el perfil elegido actualiza URL+clave juntos y
+            // aplica a este envío; sin perfil elegido se crea uno nuevo.
+            val saved = IgCredentialStore.save(
+                this,
+                IgCredentialStore.Profile(
+                    id = igSelectedId ?: "",
+                    name = name,
+                    url = url,
+                    key = key
+                )
+            )
+            reloadIgProfiles(selectId = saved.id)
+            Toast.makeText(
+                this,
+                getString(R.string.ig_saved_format, saved.name),
+                Toast.LENGTH_SHORT
+            ).show()
+            intent.putExtra(BridgeService.EXTRA_IG_PROFILE_ID, saved.id)
+        } else {
+            // Sin guardar: solo memoria de sesión, desaparece al cerrar.
+            BridgeState.igSessionProfile = IgCredentialStore.Profile(
+                id = "", name = "Sesión", url = url, key = key
+            )
+        }
+        ContextCompat.startForegroundService(this, intent)
+        igPreview?.let { preview ->
+            preview.visibility = View.VISIBLE
+            InstagramLiveStreamer.attachPreview(preview)
+        }
+        refresh()
+    }
+
+    private fun refreshIgStatus() {
+        val status = tvIgStatus ?: return
+        status.text = BridgeState.igStatus
+            ?: getString(R.string.ig_status_off)
+        btnIgToggle?.setText(
+            if (InstagramLiveStreamer.isActive) {
+                R.string.ig_btn_stop_sending
+            } else {
+                R.string.ig_btn_send
+            }
+        )
+        if (!InstagramLiveStreamer.isActive &&
+            BridgeState.igState == BridgeState.IgState.OFF
+        ) {
+            igPreview?.visibility = View.GONE
+        }
+    }
+
     // ---------------------------------------------------- Vista previa Live
 
     /**
@@ -1177,6 +1355,16 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+        if (requestCode == REQ_IG_CAMERA) {
+            if (hasCameraPermission()) {
+                startInstagramSending()
+            } else {
+                Toast.makeText(
+                    this, R.string.ig_no_camera_permission, Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
         if (requestCode == REQ_CAMERA_PREVIEW) {
             if (hasCameraPermission()) {
                 openPreview()
@@ -1283,6 +1471,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_LOCATION = 1003
         private const val REQ_VIDEO_CAMERA = 1004
         private const val REQ_CAMERA_PREVIEW = 1005
+        private const val REQ_IG_CAMERA = 1006
         private const val REFRESH_MIN_INTERVAL_MS = 500L
         // ~13 min a 1 muestra/s: ventana de gráfica (10 min) + margen.
         private const val HISTORY_MAX_SAMPLES = 800
