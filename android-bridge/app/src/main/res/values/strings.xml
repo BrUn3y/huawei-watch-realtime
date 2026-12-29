@@ -85,12 +85,14 @@
     <string name="ig_save_credentials">Guardar credenciales en este teléfono</string>
     <string name="ig_save_note">Se guardan cifradas en el teléfono (AES-GCM + Android Keystore), fuera de copias de seguridad. La clave se muestra enmascarada.</string>
     <string name="ig_btn_send">Enviar señal</string>
+    <string name="ig_use_camera">Usar cámara</string>
+    <string name="ig_use_camera_note">Apagado: se transmite solo el dashboard tipo /live (BPM, gráfica, métricas y zonas), sin abrir la cámara ni pedir su permiso.</string>
     <string name="ig_btn_stop_sending">Detener envío</string>
     <string name="ig_btn_delete_profile">Eliminar perfil</string>
     <string name="ig_btn_switch_camera">Cambiar cámara</string>
     <string name="ig_status_off">Instagram Live apagado: no se envía nada</string>
     <string name="ig_guide">Al llegar la señal, pulsa «Iniciar directo» en Live Producer para hacerla pública. Al terminar, finaliza primero en Instagram y luego detén el envío aquí.</string>
-    <string name="ig_invalid_url">La URL debe ser RTMPS de Live Producer (rtmps://…)</string>
+    <string name="ig_invalid_url">La URL debe ser la completa de Live Producer, con ruta: rtmps://…:443/rtmp/ (copia la Stream URL entera, no solo el host)</string>
     <string name="ig_missing_key">Pega la clave de transmisión de Live Producer</string>
     <string name="ig_saved_format">Perfil «%1$s» guardado</string>
     <string name="ig_deleted_format">Perfil «%1$s» eliminado</string>

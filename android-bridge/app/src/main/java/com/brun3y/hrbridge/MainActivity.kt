@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private var etIgUrl: EditText? = null
     private var etIgKey: EditText? = null
     private var swIgSave: Switch? = null
+    private var swIgCamera: Switch? = null
     private var tvIgStatus: TextView? = null
     private var btnIgToggle: Button? = null
     private var igPreview: SurfaceView? = null
@@ -192,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         etIgUrl = findViewById(R.id.etIgUrl)
         etIgKey = findViewById(R.id.etIgKey)
         swIgSave = findViewById(R.id.swIgSave)
+        swIgCamera = findViewById(R.id.swIgCamera)
         tvIgStatus = findViewById(R.id.tvIgStatus)
         btnIgToggle = findViewById(R.id.btnIgToggle)
         igPreview = findViewById(R.id.igPreview)
@@ -911,6 +913,15 @@ class MainActivity : AppCompatActivity() {
      */
     private fun setupInstagram() {
         val spinner = spIgProfile ?: return
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        swIgCamera?.isChecked =
+            prefs.getBoolean(BridgeService.KEY_IG_USE_CAMERA, true)
+        swIgCamera?.setOnCheckedChangeListener { _, checked ->
+            prefs.edit()
+                .putBoolean(BridgeService.KEY_IG_USE_CAMERA, checked)
+                .apply()
+            refresh()
+        }
         reloadIgProfiles(selectId = null)
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
@@ -936,7 +947,8 @@ class MainActivity : AppCompatActivity() {
                 ContextCompat.startForegroundService(this, intent)
                 igPreview?.let { InstagramLiveStreamer.detachPreview(it) }
                 refresh()
-            } else if (!hasCameraPermission()) {
+            } else if (swIgCamera?.isChecked == true &&
+                !hasCameraPermission()) {
                 ActivityCompat.requestPermissions(
                     this, arrayOf(Manifest.permission.CAMERA), REQ_IG_CAMERA
                 )
@@ -983,13 +995,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startInstagramSending() {
+        val url = IgCredentialStore.normalizeRtmpsUrl(
+            etIgUrl?.text?.toString()?.trim().orEmpty()
+        )
+        if (url.isNotEmpty()) etIgUrl?.setText(url)
+        val key = etIgKey?.text?.toString()?.trim().orEmpty()
+        val save = swIgSave?.isChecked == true
+        // Guardar PRIMERO el perfil editado (URL+clave juntos): si la
+        // validación o el puente fallan después, la edición no se pierde
+        // ni vuelve la URL vieja guardada.
+        var savedProfile: IgCredentialStore.Profile? = null
+        if (save && url.isNotEmpty() && key.isNotEmpty()) {
+            val name = etIgName?.text?.toString()?.trim()
+                ?.ifEmpty { "Cuenta principal" } ?: "Cuenta principal"
+            savedProfile = IgCredentialStore.save(
+                this,
+                IgCredentialStore.Profile(
+                    id = igSelectedId ?: "",
+                    name = name,
+                    url = url,
+                    key = key
+                )
+            )
+            reloadIgProfiles(selectId = savedProfile.id)
+            // reloadIgProfiles puede repoblar campos desde el perfil;
+            // reafirmar lo editado/normalizado.
+            etIgUrl?.setText(url)
+            etIgKey?.setText(key)
+        }
         if (!BridgeState.running) {
             Toast.makeText(this, R.string.ig_need_bridge, Toast.LENGTH_LONG)
                 .show()
             return
         }
-        val url = etIgUrl?.text?.toString()?.trim().orEmpty()
-        val key = etIgKey?.text?.toString()?.trim().orEmpty()
         if (!IgCredentialStore.isValidRtmpsUrl(url)) {
             Toast.makeText(this, R.string.ig_invalid_url, Toast.LENGTH_LONG)
                 .show()
@@ -1000,30 +1038,15 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
-        val save = swIgSave?.isChecked == true
         val intent = Intent(this, BridgeService::class.java)
             .setAction(BridgeService.ACTION_START_IG)
-        if (save) {
-            val name = etIgName?.text?.toString()?.trim()
-                ?.ifEmpty { "Cuenta principal" } ?: "Cuenta principal"
-            // Reemplazar el perfil elegido actualiza URL+clave juntos y
-            // aplica a este envío; sin perfil elegido se crea uno nuevo.
-            val saved = IgCredentialStore.save(
-                this,
-                IgCredentialStore.Profile(
-                    id = igSelectedId ?: "",
-                    name = name,
-                    url = url,
-                    key = key
-                )
-            )
-            reloadIgProfiles(selectId = saved.id)
+        if (savedProfile != null) {
             Toast.makeText(
                 this,
-                getString(R.string.ig_saved_format, saved.name),
+                getString(R.string.ig_saved_format, savedProfile.name),
                 Toast.LENGTH_SHORT
             ).show()
-            intent.putExtra(BridgeService.EXTRA_IG_PROFILE_ID, saved.id)
+            intent.putExtra(BridgeService.EXTRA_IG_PROFILE_ID, savedProfile.id)
         } else {
             // Sin guardar: solo memoria de sesión, desaparece al cerrar.
             BridgeState.igSessionProfile = IgCredentialStore.Profile(
@@ -1049,9 +1072,7 @@ class MainActivity : AppCompatActivity() {
                 R.string.ig_btn_send
             }
         )
-        if (!InstagramLiveStreamer.isActive &&
-            BridgeState.igState == BridgeState.IgState.OFF
-        ) {
+        if (!InstagramLiveStreamer.isActive) {
             igPreview?.visibility = View.GONE
         }
     }

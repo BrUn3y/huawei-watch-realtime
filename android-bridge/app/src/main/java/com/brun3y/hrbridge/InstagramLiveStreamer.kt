@@ -16,6 +16,7 @@ import com.pedro.encoder.input.gl.render.filters.`object`.ImageObjectFilterRende
 import com.pedro.encoder.input.sources.audio.SilenceAudioSource
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.encoder.input.sources.video.Camera2Source
+import com.pedro.encoder.input.sources.video.NoVideoSource
 import kotlin.math.roundToInt
 
 /**
@@ -56,6 +57,7 @@ object InstagramLiveStreamer : ConnectChecker {
     private var overlayFilter: ImageObjectFilterRender? = null
     private var endpoint: String? = null
     private var frontCamera = true
+    private var useCamera = true
     private var retries = 0
     private var previewView: SurfaceView? = null
     private val history = mutableListOf<Pair<Long, Int>>()
@@ -63,18 +65,32 @@ object InstagramLiveStreamer : ConnectChecker {
 
     @Volatile var onStateChanged: (() -> Unit)? = null
 
+    // Activo = enviando o intentándolo. ERROR/AUTH_ERROR no cuentan: si
+    // contaran, tras un fallo (p. ej. cámara ocupada) el botón quedaba en
+    // «Detener envío» y start() rechazaba reintentar.
     val isActive: Boolean
-        get() = BridgeState.igState != BridgeState.IgState.OFF
+        get() = BridgeState.igState == BridgeState.IgState.CONNECTING ||
+            BridgeState.igState == BridgeState.IgState.SENDING ||
+            BridgeState.igState == BridgeState.IgState.RECONNECTING
 
     /**
      * Arranca el envío con el perfil elegido. [front] según preferencia
      * compartida con el video WebRTC. El resultado llega por BridgeState.
      */
-    fun start(context: Context, profile: IgCredentialStore.Profile, front: Boolean) {
+    fun start(
+        context: Context,
+        profile: IgCredentialStore.Profile,
+        front: Boolean,
+        useCamera: Boolean = true
+    ) {
         val appCtx = context.applicationContext
         handler.post {
             if (isActive) return@post
-            if (!CameraOwner.acquire(CameraOwner.Owner.INSTAGRAM)) {
+            // Cámara opcional: sin cámara no se adquiere el dueño, no se
+            // abre el HAL ni hace falta permiso; se transmite solo la
+            // composición dashboard tipo /live sobre NoVideoSource.
+            if (useCamera &&
+                !CameraOwner.acquire(CameraOwner.Owner.INSTAGRAM)) {
                 setState(
                     BridgeState.IgState.ERROR,
                     "La cámara está en uso por el video WebRTC: apágalo primero"
@@ -83,12 +99,15 @@ object InstagramLiveStreamer : ConnectChecker {
             }
             try {
                 frontCamera = front
+                this.useCamera = useCamera
                 endpoint = IgCredentialStore.endpoint(profile)
                 retries = 0
                 history.clear()
                 sessionStartedAt = System.currentTimeMillis()
-                val camera = Camera2Source(appCtx)
-                val rtmp = RtmpStream(appCtx, this, camera, SilenceAudioSource())
+                val camera = if (useCamera) Camera2Source(appCtx) else null
+                val rtmp = RtmpStream(
+                    appCtx, this, camera ?: NoVideoSource(), SilenceAudioSource()
+                )
                 stream = rtmp
                 val videoOk = rtmp.prepareVideo(
                     WIDTH, HEIGHT, BITRATE, FPS, I_FRAME_INTERVAL, 90
@@ -109,16 +128,27 @@ object InstagramLiveStreamer : ConnectChecker {
                 BridgeState.igProfileName = profile.name
                 setState(BridgeState.IgState.CONNECTING, "Conectando con Instagram…")
                 previewView?.let { rtmp.startPreview(it) }
-                if (!frontCamera) {
-                    // Camera2Source arranca en trasera por defecto.
-                } else {
-                    camera.switchCamera()
-                }
                 rtmp.startStream(endpoint!!)
+                // Camera2Source arranca en trasera; cambiar a frontal solo
+                // DESPUÉS de iniciar preview/stream: antes de init el
+                // switch puede lanzar y tumbar todo el envío («No se pudo
+                // abrir la cámara»). Si el cambio falla, se sigue con la
+                // trasera en vez de cancelar el directo.
+                if (frontCamera && camera != null) {
+                    try {
+                        camera.switchCamera()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "switchCamera a frontal falló: " +
+                            e.javaClass.simpleName)
+                    }
+                }
                 handler.post(overlayTick)
             } catch (e: Exception) {
-                Log.w(TAG, "No se pudo iniciar Instagram Live: ${e.javaClass.simpleName}")
-                fail("No se pudo abrir la cámara para Instagram Live")
+                Log.w(TAG, "No se pudo iniciar Instagram Live: " +
+                    "${e.javaClass.simpleName}: ${e.message}")
+                fail("No se pudo abrir la cámara para Instagram Live " +
+                    "(${e.javaClass.simpleName}). Revisa el permiso de " +
+                    "cámara y que ninguna otra app la esté usando")
             }
         }
     }
@@ -148,6 +178,7 @@ object InstagramLiveStreamer : ConnectChecker {
 
     fun switchCamera(context: Context) {
         handler.post {
+            if (!useCamera) return@post
             val camera = stream?.videoSource as? Camera2Source ?: return@post
             try {
                 camera.switchCamera()
@@ -340,9 +371,12 @@ object InstagramLiveStreamer : ConnectChecker {
     }
 
     /**
-     * Overlay 720x1280 transparente: badge EN VIVO, BPM gigante con color
-     * de zona, zona + %FCmáx, gráfica de 10 min y estado del reloj
-     * («sin señal» si la última muestra tiene más de 6 s).
+     * Composición 720x1280 que replica el layout de /live: hero con
+     * gráfica + BPM gigante + badge EN VIVO + reloj, zona, tarjetas de
+     * métricas, barras de zona y panel inferior (mapa/video). Con cámara,
+     * los paneles son semitransparentes y la cámara se ve en el panel
+     * inferior y tras el hero; sin cámara, fondo oscuro opaco neón y
+     * solo dashboard (sin abrir la cámara).
      */
     private fun drawOverlay(): Bitmap {
         val w = 720
@@ -351,70 +385,44 @@ object InstagramLiveStreamer : ConnectChecker {
         val canvas = Canvas(bitmap)
         val now = System.currentTimeMillis()
         val bpm = BridgeState.bpm
-        val metrics = BridgeState.metrics
+        val m = BridgeState.metrics
         val stale = bpm == null || now - BridgeState.lastSampleAt > 6_000
-        val zoneIndex = metrics?.zoneIndex
-        val zoneColor = Color.parseColor(
-            ZONE_HEX[zoneIndex?.coerceIn(0, 4) ?: 0]
-        )
-
+        val zoneIndex = m?.zoneIndex
+        val zoneColor = Color.parseColor(ZONE_HEX[zoneIndex?.coerceIn(0, 4) ?: 0])
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val panel = if (useCamera) Color.argb(170, 3, 5, 9)
+            else Color.parseColor("#070D16")
+        val edge = Color.parseColor("#1B2330")
+        val muted = Color.parseColor("#8B96A5")
 
-        // Panel superior semitransparente para legibilidad sobre la cámara.
-        paint.color = Color.argb(150, 0, 0, 0)
-        canvas.drawRoundRect(RectF(24f, 24f, w - 24f, 330f), 28f, 28f, paint)
-
-        // Badge EN VIVO.
-        paint.color = Color.parseColor("#FF4747")
-        canvas.drawRoundRect(RectF(48f, 48f, 230f, 96f), 24f, 24f, paint)
-        paint.color = Color.WHITE
-        paint.textSize = 30f
-        paint.isFakeBoldText = true
-        canvas.drawText("● EN VIVO", 68f, 82f, paint)
-
-        // Reloj de sesión.
-        val elapsedSec = ((now - sessionStartedAt) / 1000).coerceAtLeast(0)
-        val clock = "%d:%02d".format(elapsedSec / 60, elapsedSec % 60)
-        paint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(clock, w - 48f, 82f, paint)
-        paint.textAlign = Paint.Align.LEFT
-
-        // BPM gigante.
-        paint.color = if (stale) Color.parseColor("#8B96A5") else zoneColor
-        paint.textSize = 150f
-        val bpmText = if (stale) "--" else bpm.toString()
-        canvas.drawText(bpmText, 44f, 250f, paint)
-        val bpmWidth = paint.measureText(bpmText)
-        paint.textSize = 44f
-        paint.color = Color.WHITE
-        canvas.drawText("BPM", 56f + bpmWidth, 250f, paint)
-
-        // Zona + %FCmáx o aviso de señal.
-        paint.textSize = 38f
-        if (stale) {
-            paint.color = Color.parseColor("#FFB02E")
-            canvas.drawText("Sin señal del reloj", 48f, 305f, paint)
-        } else {
-            val zone = zoneIndex?.let { "Z${it + 1}" } ?: "—"
-            val pct = metrics?.pctMax?.roundToInt()?.let { "$it% FC máx" } ?: ""
+        if (!useCamera) {
+            canvas.drawColor(Color.parseColor("#030509"))
+            // Resplandor neón del color de zona tras el hero.
             paint.color = zoneColor
-            canvas.drawText("$zone  $pct", 48f, 305f, paint)
+            paint.alpha = 36
+            canvas.drawCircle(w / 2f, 300f, 330f, paint)
+            paint.alpha = 255
         }
 
-        // Gráfica 10 min en panel inferior.
-        val chartTop = h - 300f
-        paint.color = Color.argb(150, 0, 0, 0)
-        canvas.drawRoundRect(
-            RectF(24f, chartTop, w - 24f, h - 24f), 28f, 28f, paint
-        )
+        fun card(left: Float, top: Float, right: Float, bottom: Float) {
+            paint.style = Paint.Style.FILL
+            paint.color = panel
+            canvas.drawRoundRect(RectF(left, top, right, bottom), 24f, 24f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            paint.color = edge
+            canvas.drawRoundRect(RectF(left, top, right, bottom), 24f, 24f, paint)
+            paint.style = Paint.Style.FILL
+        }
+
+        // Hero: gráfica 10 min + BPM (como /live).
+        card(24f, 24f, w - 24f, 520f)
         if (history.size >= 2) {
             val minBpm = (history.minOf { it.second } - 10).coerceAtLeast(30)
             val maxBpm = history.maxOf { it.second } + 10
             val range = (maxBpm - minBpm).coerceAtLeast(20).toFloat()
-            val left = 48f
-            val right = w - 48f
-            val top = chartTop + 36f
-            val bottom = h - 60f
+            val left = 48f; val right = w - 48f
+            val top = 250f; val bottom = 480f
             val t0 = now - 10 * 60_000L
             val path = Path()
             history.forEachIndexed { i, (ts, value) ->
@@ -423,15 +431,140 @@ object InstagramLiveStreamer : ConnectChecker {
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 6f
+            paint.strokeWidth = 7f
             paint.strokeJoin = Paint.Join.ROUND
             paint.color = zoneColor
             canvas.drawPath(path, paint)
             paint.style = Paint.Style.FILL
+        }
+        // Badge EN VIVO + reloj de sesión.
+        paint.color = Color.parseColor("#FF4747")
+        canvas.drawRoundRect(RectF(48f, 48f, 240f, 98f), 25f, 25f, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 30f
+        paint.isFakeBoldText = true
+        canvas.drawText("● EN VIVO", 68f, 84f, paint)
+        val elapsedSec = ((now - sessionStartedAt) / 1000).coerceAtLeast(0)
+        paint.textAlign = Paint.Align.RIGHT
+        canvas.drawText(
+            "%d:%02d".format(elapsedSec / 60, elapsedSec % 60), w - 48f, 84f, paint
+        )
+        paint.textAlign = Paint.Align.LEFT
+        // BPM gigante + zona.
+        paint.color = if (stale) muted else zoneColor
+        paint.textSize = 170f
+        val bpmText = if (stale) "--" else bpm.toString()
+        canvas.drawText(bpmText, 44f, 260f, paint)
+        val bpmWidth = paint.measureText(bpmText)
+        paint.textSize = 46f
+        paint.color = Color.WHITE
+        canvas.drawText("BPM", 60f + bpmWidth, 260f, paint)
+        paint.textSize = 40f
+        if (stale) {
+            paint.color = Color.parseColor("#FFB02E")
+            canvas.drawText("Sin señal del reloj", 48f, 320f, paint)
         } else {
-            paint.color = Color.parseColor("#8B96A5")
-            paint.textSize = 32f
-            canvas.drawText("Esperando datos del reloj…", 48f, chartTop + 80f, paint)
+            val zone = zoneIndex?.let { "Z${it + 1}" } ?: "—"
+            val pct = m?.pctMax?.roundToInt()?.let { "$it% FC máx" } ?: ""
+            paint.color = zoneColor
+            canvas.drawText("$zone  $pct", 48f, 320f, paint)
+        }
+
+        // Tarjetas de métricas 3x3 (como /live).
+        fun fmt(v: Double?, dec: Int = 0): String =
+            v?.let { "%.${dec}f".format(it) } ?: "—"
+        val cards = listOf(
+            "PROMEDIO" to fmt(m?.avgBpm),
+            "MÁXIMO" to (m?.maxBpm?.toString() ?: "—"),
+            "MÍNIMO" to (m?.minBpm?.toString() ?: "—"),
+            "KCAL" to fmt(m?.kcalTotal),
+            "KCAL/MIN" to fmt(m?.kcalPerMin, 1),
+            "% RESERVA" to fmt(m?.pctReserve),
+            "TRIMP EDW." to fmt(m?.edwardsTrimp, 1),
+            "TRIMP BAN." to fmt(m?.banisterTrimp, 1),
+            "DERIVA %" to fmt(m?.driftPct, 1)
+        )
+        val gridTop = 544f
+        val cellW = (w - 48f - 32f) / 3f
+        val cellH = 104f
+        cards.forEachIndexed { i, (label, value) ->
+            val col = i % 3; val row = i / 3
+            val left = 24f + col * (cellW + 16f)
+            val top = gridTop + row * (cellH + 14f)
+            card(left, top, left + cellW, top + cellH)
+            paint.color = muted
+            paint.textSize = 24f
+            paint.isFakeBoldText = false
+            canvas.drawText(label, left + 18f, top + 36f, paint)
+            paint.color = Color.WHITE
+            paint.textSize = 44f
+            paint.isFakeBoldText = true
+            canvas.drawText(value, left + 18f, top + 86f, paint)
+        }
+
+        // Barras de tiempo en zona Z1-Z5.
+        val zonesTop = gridTop + 3 * (cellH + 14f) + 10f
+        card(24f, zonesTop, w - 24f, zonesTop + 150f)
+        val totalZone = m?.zoneSeconds?.sum()?.takeIf { it > 0 } ?: 1.0
+        for (z in 0..4) {
+            val y = zonesTop + 22f + z * 26f
+            paint.color = Color.parseColor(ZONE_HEX[z])
+            paint.textSize = 22f
+            paint.isFakeBoldText = z == zoneIndex
+            canvas.drawText("Z${z + 1}", 48f, y + 18f, paint)
+            paint.color = edge
+            canvas.drawRoundRect(RectF(110f, y, w - 150f, y + 16f), 8f, 8f, paint)
+            val frac = ((m?.zoneSeconds?.getOrNull(z) ?: 0.0) / totalZone)
+                .toFloat().coerceIn(0f, 1f)
+            if (frac > 0f) {
+                paint.color = Color.parseColor(ZONE_HEX[z])
+                canvas.drawRoundRect(
+                    RectF(110f, y, 110f + (w - 260f) * frac, y + 16f),
+                    8f, 8f, paint
+                )
+            }
+            paint.color = muted
+            paint.textAlign = Paint.Align.RIGHT
+            val secs = (m?.zoneSeconds?.getOrNull(z) ?: 0.0).toInt()
+            canvas.drawText(
+                "%d:%02d".format(secs / 60, secs % 60), w - 48f, y + 18f, paint
+            )
+            paint.textAlign = Paint.Align.LEFT
+        }
+
+        // Panel inferior mapa/video: con cámara es ventana transparente
+        // (la cámara ocupa ese panel, como en /live con video); sin
+        // cámara muestra ubicación/temperatura si se comparten.
+        val envTop = zonesTop + 166f
+        if (useCamera) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3f
+            paint.color = zoneColor
+            canvas.drawRoundRect(
+                RectF(24f, envTop, w - 24f, h - 24f), 24f, 24f, paint
+            )
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(200, 3, 5, 9)
+            canvas.drawRoundRect(
+                RectF(48f, envTop + 18f, 330f, envTop + 62f), 22f, 22f, paint
+            )
+            paint.color = Color.WHITE
+            paint.textSize = 26f
+            canvas.drawText("● CÁMARA · EN VIVO", 68f, envTop + 50f, paint)
+        } else {
+            card(24f, envTop, w - 24f, h - 24f)
+            paint.color = zoneColor
+            paint.textSize = 30f
+            paint.isFakeBoldText = true
+            canvas.drawText("WRISTWAVE · SOLO DASHBOARD", 48f, envTop + 52f, paint)
+            paint.color = muted
+            paint.textSize = 28f
+            paint.isFakeBoldText = false
+            val loc = if (BridgeState.shareLocation) {
+                BridgeState.locationStatus ?: "Ubicación compartida"
+            } else "Ubicación apagada"
+            val temp = BridgeState.tempC?.let { " · %.1f °C".format(it) } ?: ""
+            canvas.drawText(loc + temp, 48f, envTop + 100f, paint)
         }
         return bitmap
     }

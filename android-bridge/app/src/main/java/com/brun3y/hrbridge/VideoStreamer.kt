@@ -254,6 +254,7 @@ object VideoStreamer {
         try {
             if (!Camera2Enumerator.isSupported(ctx)) {
                 setError("Este celular no soporta Camera2: no hay video")
+                releaseCapture()
                 return false
             }
             if (!factoryInitialized) {
@@ -379,6 +380,9 @@ object VideoStreamer {
         } catch (_: Exception) {
         }
         eglBase = null
+        // Soltar la cámara para que Instagram Live pueda tomarla: sin
+        // esto el dueño quedaba WEBRTC para siempre tras apagar el video.
+        CameraOwner.release(CameraOwner.Owner.WEBRTC)
         BridgeState.videoViewers = 0
         BridgeState.videoActive = false
     }
@@ -496,7 +500,6 @@ object VideoStreamer {
                 notifyState()
             }
         }
-        CameraOwner.release(CameraOwner.Owner.WEBRTC)
     }
 
     private fun persistFrontCamera(context: Context) {

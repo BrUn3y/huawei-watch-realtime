@@ -186,6 +186,7 @@ class BridgeService : Service() {
             // Detener envío de Instagram (desde la app o la notificación):
             // libera cámara/codificador; la sesión del reloj sigue.
             InstagramLiveStreamer.stop()
+            igCameraWanted = false
             if (running) {
                 startForegroundWithNotification()
                 publishState()
@@ -215,11 +216,17 @@ class BridgeService : Service() {
             }
             // FGS con tipo camera antes de abrir la cámara (app en primer
             // plano al pulsar Enviar señal; luego sigue al cambiar a Chrome).
-            igCameraWanted = true
+            val useCamera = prefs.getBoolean(KEY_IG_USE_CAMERA, true)
+            igCameraWanted = useCamera
             startForegroundWithNotification()
             val front = prefs.getBoolean(KEY_VIDEO_FRONT, true)
-            InstagramLiveStreamer.onStateChanged = { publishState() }
-            InstagramLiveStreamer.start(this, profile, front)
+            InstagramLiveStreamer.onStateChanged = {
+                // Si el envío falló o terminó, el FGS ya no necesita el
+                // tipo camera por Instagram.
+                if (!InstagramLiveStreamer.isActive) igCameraWanted = false
+                publishState()
+            }
+            InstagramLiveStreamer.start(this, profile, front, useCamera)
             publishState()
             return START_STICKY
         }
@@ -1068,6 +1075,7 @@ class BridgeService : Service() {
         const val KEY_SHARE_LOCATION = "share_location"
         const val KEY_SHARE_VIDEO = "share_video"
         const val KEY_VIDEO_FRONT = "video_front_camera"
+        const val KEY_IG_USE_CAMERA = "ig_use_camera"
 
         /** Nombre de preferencias compartido con VideoStreamer (= PREFS). */
         const val PREFS_NAME = "hr_bridge"
