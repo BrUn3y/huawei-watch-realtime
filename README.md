@@ -128,6 +128,30 @@ minutes. Phone-sensor readings take priority. Stopping location sharing
 clears the map and weather reading, aborts pending weather requests and
 stops the camera orbit.
 
+### Live video (optional, WebRTC)
+
+The Android app (v1.2) also has a **Stream video** switch, **off by
+default**. While it is on (camera permission granted, bridge running), the
+phone streams its camera in real time over **WebRTC**: the server only
+relays signaling (`offer`/`answer`/ICE over the same WebSocket), media
+flows peer-to-peer between phone and each dashboard/`/live` viewer
+(720×1280 @ 30 fps, ~2 Mbps cap per viewer, front/back camera switchable,
+no audio). In the dashboard and `/live` the video takes the map's panel as
+the protagonist, with the map shrunk to a corner thumbnail when location
+sharing is also on; turning the switch off removes the video instantly and
+the map takes the panel back. A **Live preview** screen in the app shows
+the camera inside a 9:16 mock of the `/live` layout so you can frame the
+shot before or during streaming; with the switch off the preview is
+local-only and nothing is transmitted.
+
+Honest limits: signaling uses a public STUN server but **no TURN**, so
+video works on the same network and most home connections, but can fail
+behind strict NAT/CGNAT (typical mobile data). Each extra viewer costs the
+phone another peer connection (bandwidth, battery, heat). And the privacy
+warning doubles: with no authentication yet, **do not deploy this server
+publicly without a private key** — anyone with the link could watch your
+video and location.
+
 ### Protocol
 
 JSON over WebSocket, same port as HTTP:
@@ -141,6 +165,8 @@ JSON over WebSocket, same port as HTTP:
 | Android app → server | `{type:"location", state:"off", ts}` (sharing turned off) |
 | Android app → server | `{type:"env", tempC, ts, source}` (phone ambient temperature) |
 | Server → dashboards | `location`/`env` relayed after validation; a new client also gets the last known location/env after the history |
+| Android app → server | `{type:"video", state:"on"\|"off", ts, source}` (camera streaming toggled; relayed, last state sent to new clients) |
+| Viewer ↔ Android app | `{type:"webrtc", from, to, viewerId, kind:"hello"\|"offer"\|"answer"\|"ice"\|"bye", sdp?, candidate?}` (WebRTC signaling, relayed only to the addressed peer, never broadcast) |
 
 The buffer lives in memory (last ~2 h at 1 sample/s); there is no database
 in the MVP. To use it while training away from home, deploy `server/` on any

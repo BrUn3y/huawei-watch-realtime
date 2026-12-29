@@ -199,13 +199,13 @@
     <!-- What's New: gym validation, session log, live view, location -->
     <section id="whats-new" class="section container">
       <div class="section-header">
-        <div class="section-eyebrow">What's New · Dec 26, 2026</div>
-        <h2 class="section-title">Validated at the gym, ready to go live</h2>
+        <div class="section-eyebrow">What's New · Dec 29, 2026</div>
+        <h2 class="section-title">Now with live video in the Live view</h2>
         <p class="section-desc">
-          Two pull requests landed today
-          (<a href="https://github.com/BrUn3y/huawei-watch-realtime/pull/1" target="_blank" rel="noopener noreferrer">#1 session log + live view</a>,
-          <a href="https://github.com/BrUn3y/huawei-watch-realtime/pull/2" target="_blank" rel="noopener noreferrer">#2 optional location</a>),
-          and the Android bridge reached <strong>v1.1</strong>.
+          After the gym validation, session log, live view and optional location
+          (<a href="https://github.com/BrUn3y/huawei-watch-realtime/pull/1" target="_blank" rel="noopener noreferrer">#1</a>,
+          <a href="https://github.com/BrUn3y/huawei-watch-realtime/pull/2" target="_blank" rel="noopener noreferrer">#2</a>),
+          the Android bridge reached <strong>v1.2</strong> with real-time camera video.
         </p>
       </div>
 
@@ -230,13 +230,18 @@
           <div class="val-value">GPS · altitude · temperature</div>
           <div class="val-note">A switch in the app, <strong>off by default</strong>. While on, the phone sends GPS with altitude/speed and ambient temperature if it has the sensor; dashboard and <code>/live</code> show a map with a glowing dot. Turn it off and the map disappears instantly.</div>
         </article>
+        <article class="panel val-card">
+          <div class="val-label">Live Video · WebRTC</div>
+          <div class="val-value">Camera in the <code>/live</code> panel</div>
+          <div class="val-note">A <strong>Stream video</strong> switch in the app, <strong>off by default</strong>. The phone streams its camera peer-to-peer (WebRTC, 720×1280, ~2 Mbps) into the dashboard and <code>/live</code> where the map sits — map shrinks to a corner thumbnail. A 9:16 <strong>Live preview</strong> in the app frames the shot before you go on air.</div>
+        </article>
       </div>
 
       <div class="panel status-panel" style="margin-top: 14px">
         <h3>Honest status</h3>
         <ul class="info-list">
           <li><strong>Validated:</strong> BLE broadcast on the GT 6 Pro, Android bridge through a real ~50 min gym session, metrics engine, session log, live view, and the location pipeline (simulator-fed map preview included: <code>npm run simulate -- --location</code>).</li>
-          <li><strong>Not yet:</strong> no public server is deployed. The relay still has no authentication, so it runs locally first; a private key comes before any public deployment — especially now that location can be shared.</li>
+          <li><strong>Not yet:</strong> no public server is deployed. The relay still has no authentication, so it runs locally first; a private key comes before any public deployment — especially now that location and live video can be shared.</li>
           <li><strong>Fine print:</strong> most phones lack an ambient-temperature sensor; the live view uses Open-Meteo outdoor weather as a labeled fallback. The map and weather lookup need internet, while available sensor readings remain visible offline. GPS altitude is noisy (±10–20 m is typical).</li>
         </ul>
       </div>
@@ -293,7 +298,7 @@
           </ul>
         </article>
         <article class="panel info-card">
-          <h3>Android Bridge App v1.1 (<code>android-bridge/</code>)</h3>
+          <h3>Android Bridge App v1.2 (<code>android-bridge/</code>)</h3>
           <p>Minimal Kotlin foreground-service app that keeps streaming with your screen turned off.</p>
           <ul class="info-list">
             <li>Filters by <code>0x180D</code> and prefers <code>HUAWEI WATCH HR…</code>.</li>
@@ -504,7 +509,7 @@ npm run simulate -- --location</pre>
         </a>
         <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/tree/main/android-bridge" target="_blank" rel="noopener noreferrer">
           <span class="tree-path">android-bridge/</span>
-          <span class="tree-desc">Kotlin Android foreground-service bridge v1.1 for screen-off workouts: landscape dashboard mode, QR setup, optional location/temperature sharing, APK builds in Actions.</span>
+          <span class="tree-desc">Kotlin Android foreground-service bridge v1.2 for screen-off workouts: landscape dashboard mode, QR setup, optional location/temperature sharing, WebRTC live video with 9:16 framing preview, APK builds in Actions.</span>
         </a>
         <a class="panel tree-item" href="https://github.com/BrUn3y/huawei-watch-realtime/blob/main/tools/simulator.js" target="_blank" rel="noopener noreferrer">
           <span class="tree-path">tools/simulator.js</span>
