@@ -198,6 +198,13 @@ overlay. If the watch disconnects, the overlay shows *Sin señal del reloj*
 and recovers when it reconnects. The map and silhouette filter are a later
 stage (see [`../docs/plan-android-instagram-live.md`](../docs/plan-android-instagram-live.md)).
 
+The camera is optional: with **Usar cámara** off the app never opens the
+camera and streams only the dashboard composition (same layout as the
+`/live` page). With it on, the capture resolution is picked from the
+sizes the chosen camera actually supports (16:9 near 720p, with fallback
+to the next supported size) instead of a fixed 1280×720, which some
+phones reject with `IllegalArgumentException: Unsupported resolution`.
+
 Only one camera capture runs at a time: while Instagram Live is sending,
 the WebRTC video switch cannot open the camera, and vice versa. The
 foreground service keeps the capture alive when you switch to Chrome;

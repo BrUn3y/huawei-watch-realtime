@@ -14,9 +14,11 @@ import android.view.SurfaceView
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.gl.render.filters.`object`.ImageObjectFilterRender
 import com.pedro.encoder.input.sources.audio.SilenceAudioSource
+import android.util.Size
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.encoder.input.sources.video.Camera2Source
 import com.pedro.encoder.input.sources.video.NoVideoSource
+import com.pedro.encoder.input.video.CameraHelper
 import kotlin.math.roundToInt
 
 /**
@@ -76,6 +78,16 @@ object InstagramLiveStreamer : ConnectChecker {
     /**
      * Arranca el envío con el perfil elegido. [front] según preferencia
      * compartida con el video WebRTC. El resultado llega por BridgeState.
+     *
+     * Con cámara: RootEncoder valida la resolución contra la lista
+     * SurfaceTexture de la cámara elegida y en dispositivos Camera2
+     * LEGACY exige tamaño exacto de esa lista; 1280x720 fijo lanzaba
+     * IllegalArgumentException («Unsupported resolution») en el teléfono
+     * de Bruney. Por eso se eligen candidatas de las resoluciones
+     * soportadas (16:9, cercanas a 720p, preferidas por ambas cámaras
+     * para poder cambiar frontal/trasera) y se reintenta con la
+     * siguiente si prepareVideo falla. Sin cámara NUNCA se instancia
+     * Camera2Source: solo NoVideoSource + overlay.
      */
     fun start(
         context: Context,
@@ -97,60 +109,229 @@ object InstagramLiveStreamer : ConnectChecker {
                 )
                 return@post
             }
-            try {
-                frontCamera = front
-                this.useCamera = useCamera
-                endpoint = IgCredentialStore.endpoint(profile)
-                retries = 0
-                history.clear()
-                sessionStartedAt = System.currentTimeMillis()
-                val camera = if (useCamera) Camera2Source(appCtx) else null
-                val rtmp = RtmpStream(
-                    appCtx, this, camera ?: NoVideoSource(), SilenceAudioSource()
-                )
-                stream = rtmp
-                val videoOk = rtmp.prepareVideo(
-                    WIDTH, HEIGHT, BITRATE, FPS, I_FRAME_INTERVAL, 90
-                )
-                val audioOk = rtmp.prepareAudio(44_100, false, 64_000)
-                if (!videoOk || !audioOk) {
-                    fail("Este celular no pudo preparar el codificador H.264/AAC")
-                    return@post
-                }
-                // Overlay a pantalla completa: bitmap 720x1280 transparente
-                // con BPM/zona/gráfica; la cámara se ve debajo.
-                val filter = ImageObjectFilterRender()
-                filter.setImage(drawOverlay())
-                filter.setScale(100f, 100f)
-                filter.setPosition(0f, 0f)
-                overlayFilter = filter
-                rtmp.getGlInterface().addFilter(filter)
-                BridgeState.igProfileName = profile.name
-                setState(BridgeState.IgState.CONNECTING, "Conectando con Instagram…")
-                previewView?.let { rtmp.startPreview(it) }
-                rtmp.startStream(endpoint!!)
-                // Camera2Source arranca en trasera; cambiar a frontal solo
-                // DESPUÉS de iniciar preview/stream: antes de init el
-                // switch puede lanzar y tumbar todo el envío («No se pudo
-                // abrir la cámara»). Si el cambio falla, se sigue con la
-                // trasera en vez de cancelar el directo.
-                if (frontCamera && camera != null) {
-                    try {
-                        camera.switchCamera()
-                    } catch (e: Exception) {
-                        Log.w(TAG, "switchCamera a frontal falló: " +
-                            e.javaClass.simpleName)
+            frontCamera = front
+            this.useCamera = useCamera
+            endpoint = IgCredentialStore.endpoint(profile)
+            retries = 0
+            history.clear()
+            sessionStartedAt = System.currentTimeMillis()
+            val facing = if (front) CameraHelper.Facing.FRONT
+                else CameraHelper.Facing.BACK
+            val candidates = if (useCamera) {
+                cameraCandidates(appCtx, facing)
+            } else {
+                // Sin cámara el codificador manda: 720p y, si el H.264
+                // del teléfono lo rechaza, tamaños menores 16:9.
+                listOf(Size(WIDTH, HEIGHT), Size(960, 540), Size(640, 360))
+            }
+            val tried = mutableListOf<String>()
+            var lastError: String? = null
+            for (size in candidates) {
+                var stage = "preparar video"
+                try {
+                    val camera = if (useCamera) Camera2Source(appCtx) else null
+                    // Facing ANTES de prepareVideo: la validación de
+                    // resolución de RootEncoder usa la cámara actual de
+                    // la fuente; sin iniciar, switchCamera solo cambia
+                    // el facing (no abre el HAL todavía).
+                    if (front && camera != null) {
+                        try { camera.switchCamera() } catch (_: Exception) {}
                     }
+                    val rtmp = RtmpStream(
+                        appCtx, this, camera ?: NoVideoSource(),
+                        SilenceAudioSource()
+                    )
+                    stream = rtmp
+                    val fps = if (camera != null) {
+                        cappedFps(camera, size, facing)
+                    } else FPS
+                    val bitrate = if (size.width > WIDTH) 3_500_000
+                        else BITRATE
+                    tried += "${size.width}x${size.height}"
+                    val videoOk = rtmp.prepareVideo(
+                        width = size.width,
+                        height = size.height,
+                        bitrate = bitrate,
+                        fps = fps,
+                        iFrameInterval = I_FRAME_INTERVAL,
+                        rotation = 90
+                    )
+                    if (!videoOk) {
+                        lastError = "prepareVideo devolvió false"
+                        releaseAttempt()
+                        continue
+                    }
+                    stage = "preparar audio silencioso"
+                    if (!prepareSilentAudio(rtmp)) {
+                        lastError = "prepareAudio devolvió false"
+                        releaseAttempt()
+                        continue
+                    }
+                    stage = "componer overlay"
+                    val filter = ImageObjectFilterRender()
+                    filter.setImage(drawOverlay())
+                    filter.setScale(100f, 100f)
+                    filter.setPosition(0f, 0f)
+                    overlayFilter = filter
+                    rtmp.getGlInterface().addFilter(filter)
+                    BridgeState.igProfileName = profile.name
+                    setState(
+                        BridgeState.IgState.CONNECTING,
+                        "Conectando con Instagram…" +
+                            if (useCamera) {
+                                " (cámara ${if (front) "frontal" else "trasera"}" +
+                                    " ${size.width}x${size.height})"
+                            } else " (sin cámara, solo dashboard)"
+                    )
+                    // La vista previa es decorativa: si falla, el envío
+                    // sigue (antes un fallo aquí se reportaba como
+                    // «no se pudo abrir la cámara»).
+                    try {
+                        previewView?.let { rtmp.startPreview(it) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "startPreview falló: " +
+                            "${e.javaClass.simpleName}: ${e.message}")
+                    }
+                    stage = "iniciar envío RTMPS"
+                    rtmp.startStream(endpoint!!)
+                    handler.post(overlayTick)
+                    return@post
+                } catch (e: Exception) {
+                    lastError = "$stage: ${e.javaClass.simpleName}" +
+                        (e.message?.let { ": ${sanitize(it, profile)}" } ?: "")
+                    Log.w(TAG, "Intento Instagram Live falló " +
+                        "(${tried.lastOrNull()}): $lastError")
+                    releaseAttempt()
                 }
-                handler.post(overlayTick)
-            } catch (e: Exception) {
-                Log.w(TAG, "No se pudo iniciar Instagram Live: " +
-                    "${e.javaClass.simpleName}: ${e.message}")
-                fail("No se pudo abrir la cámara para Instagram Live " +
-                    "(${e.javaClass.simpleName}). Revisa el permiso de " +
-                    "cámara y que ninguna otra app la esté usando")
+            }
+            val detail = "Probé ${tried.joinToString(", ")}. " +
+                "Último error: ${lastError ?: "desconocido"}."
+            fail(
+                if (useCamera) {
+                    "No se pudo abrir la cámara " +
+                        "${if (front) "frontal" else "trasera"} para " +
+                        "Instagram Live. $detail Revisa el permiso de " +
+                        "cámara, que ninguna otra app la esté usando, o " +
+                        "apaga «Usar cámara» para transmitir solo el dashboard"
+                } else {
+                    "No se pudo iniciar el envío sin cámara. $detail"
+                }
+            )
+        }
+    }
+
+    /** Libera el intento fallido sin soltar el dueño de cámara. */
+    private fun releaseAttempt() {
+        try {
+            stream?.let {
+                if (it.isStreaming) it.stopStream()
+                if (it.isOnPreview) it.stopPreview()
+                it.release()
+            }
+        } catch (_: Exception) {
+        }
+        stream = null
+        overlayFilter = null
+    }
+
+    /**
+     * Resoluciones candidatas desde la lista real de la cámara elegida:
+     * exactas preferidas, luego 16:9 cercanas a 1280 de ancho (máx.
+     * 1920), luego el aspecto más cercano a 16:9. Las soportadas por
+     * frontal Y trasera van primero para que «Cambiar cámara» no rompa.
+     * Si la consulta falla, candidatas fijas como último recurso.
+     */
+    private fun cameraCandidates(
+        context: Context,
+        facing: CameraHelper.Facing
+    ): List<Size> {
+        val probe = Camera2Source(context)
+        val other = if (facing == CameraHelper.Facing.FRONT) {
+            CameraHelper.Facing.BACK
+        } else CameraHelper.Facing.FRONT
+        val supported = try {
+            probe.getCameraResolutions(facing)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val otherSupported = try {
+            probe.getCameraResolutions(other).toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+        val preferred = listOf(
+            Size(1280, 720), Size(1920, 1080), Size(960, 540),
+            Size(1600, 900), Size(854, 480), Size(1024, 576),
+            Size(640, 360)
+        )
+        if (supported.isEmpty()) return preferred
+        val usable = supported.distinct().filter {
+            it.width % 2 == 0 && it.height % 2 == 0 &&
+                it.width in 640..1920 && it.width > it.height
+        }
+        fun rank(size: Size): Triple<Int, Int, Int> {
+            val both = if (size in otherSupported) 0 else 1
+            val exact = preferred.indexOf(size)
+            val aspect16x9 = size.width * 9 == size.height * 16
+            return Triple(
+                both,
+                when {
+                    exact >= 0 -> exact
+                    aspect16x9 -> 100 + kotlin.math.abs(size.width - WIDTH) / 16
+                    else -> 1000 +
+                        (kotlin.math.abs(
+                            size.width.toFloat() / size.height - 16f / 9f
+                        ) * 100).toInt()
+                },
+                kotlin.math.abs(size.width - WIDTH)
+            )
+        }
+        val ranked = usable.sortedWith(
+            compareBy({ rank(it).first }, { rank(it).second }, { rank(it).third })
+        )
+        Log.i(TAG, "Resoluciones cámara $facing: " +
+            supported.joinToString(", ") { "${it.width}x${it.height}" } +
+            " | candidatas: " +
+            ranked.take(5).joinToString(", ") { "${it.width}x${it.height}" })
+        return ranked.take(5).ifEmpty { preferred }
+    }
+
+    /** FPS pedido acotado a lo que la cámara soporta en ese tamaño. */
+    private fun cappedFps(
+        camera: Camera2Source,
+        size: Size,
+        facing: CameraHelper.Facing
+    ): Int {
+        val max = try {
+            camera.getMaxSupportedFps(size, facing)
+        } catch (_: Exception) {
+            0
+        }
+        return if (max in 10 until FPS) max else FPS
+    }
+
+    /** AAC silencioso con fallback de sample rate. */
+    private fun prepareSilentAudio(rtmp: RtmpStream): Boolean {
+        for (sampleRate in listOf(44_100, 48_000, 32_000)) {
+            try {
+                if (rtmp.prepareAudio(sampleRate, false, 64_000)) return true
+            } catch (_: IllegalArgumentException) {
+                // Probar el siguiente sample rate.
             }
         }
+        return false
+    }
+
+    /** Quita endpoint/clave de cualquier mensaje de error visible. */
+    private fun sanitize(
+        message: String,
+        profile: IgCredentialStore.Profile
+    ): String {
+        var clean = message
+        endpoint?.let { if (it.isNotEmpty()) clean = clean.replace(it, "…") }
+        if (profile.key.isNotEmpty()) clean = clean.replace(profile.key, "…")
+        if (profile.url.isNotEmpty()) clean = clean.replace(profile.url, "…")
+        return clean.take(160)
     }
 
     /** Detiene el envío y libera cámara/codificador. Idempotente. */

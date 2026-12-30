@@ -216,7 +216,15 @@ class BridgeService : Service() {
             }
             // FGS con tipo camera antes de abrir la cámara (app en primer
             // plano al pulsar Enviar señal; luego sigue al cambiar a Chrome).
-            val useCamera = prefs.getBoolean(KEY_IG_USE_CAMERA, true)
+            // El toggle viaja explícito en el intent (estado del
+            // switch al pulsar Enviar señal); prefs solo es respaldo.
+            // Sin cámara, InstagramLiveStreamer nunca instancia
+            // Camera2Source.
+            val useCamera = if (intent.hasExtra(EXTRA_IG_USE_CAMERA)) {
+                intent.getBooleanExtra(EXTRA_IG_USE_CAMERA, true)
+            } else {
+                prefs.getBoolean(KEY_IG_USE_CAMERA, true)
+            }
             igCameraWanted = useCamera
             startForegroundWithNotification()
             val front = prefs.getBoolean(KEY_VIDEO_FRONT, true)
@@ -1086,6 +1094,7 @@ class BridgeService : Service() {
         const val ACTION_START_IG = "com.brun3y.hrbridge.ACTION_START_IG"
         const val ACTION_STOP_IG = "com.brun3y.hrbridge.ACTION_STOP_IG"
         const val EXTRA_IG_PROFILE_ID = "extra_ig_profile_id"
+        const val EXTRA_IG_USE_CAMERA = "extra_ig_use_camera"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_SHARE_LOCATION = "extra_share_location"
         const val EXTRA_SHARE_VIDEO = "extra_share_video"
