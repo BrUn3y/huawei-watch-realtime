@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.Log
 import android.view.SurfaceView
 import com.pedro.common.ConnectChecker
@@ -50,6 +51,7 @@ object InstagramLiveStreamer : ConnectChecker {
     private const val FPS = 30
     private const val I_FRAME_INTERVAL = 2
     private const val MAX_RETRIES = 10
+    private const val CONNECT_TIMEOUT_MS = 25_000L
 
     private val thread = HandlerThread("ig-live").apply { start() }
     private val handler = Handler(thread.looper)
@@ -64,6 +66,9 @@ object InstagramLiveStreamer : ConnectChecker {
     private var previewView: SurfaceView? = null
     private val history = mutableListOf<Pair<Long, Int>>()
     private var sessionStartedAt = 0L
+    @Volatile private var generation = 0
+    @Volatile private var stage = "inicio"
+    private val watchdog = Handler(Looper.getMainLooper())
 
     @Volatile var onStateChanged: (() -> Unit)? = null
 
@@ -89,6 +94,50 @@ object InstagramLiveStreamer : ConnectChecker {
      * siguiente si prepareVideo falla. Sin cámara NUNCA se instancia
      * Camera2Source: solo NoVideoSource + overlay.
      */
+    /** Etapa visible en UI: si algo se cuelga, se sabe dónde. */
+    private fun setStage(text: String) {
+        stage = text
+        Log.i(TAG, "Etapa Instagram Live: $text")
+        setState(BridgeState.IgState.CONNECTING, "Instagram Live: $text…")
+    }
+
+    /**
+     * Watchdog en el hilo principal: si en CONNECT_TIMEOUT_MS no llega
+     * onConnectionSuccess ni error, se reporta la etapa donde quedó y se
+     * libera. Corre fuera del hilo ig-live por si ese hilo está bloqueado
+     * dentro de RootEncoder (prepare/startStream).
+     */
+    private fun armWatchdog(gen: Int) {
+        watchdog.postDelayed({
+            if (gen != generation) return@postDelayed
+            if (BridgeState.igState != BridgeState.IgState.CONNECTING &&
+                BridgeState.igState != BridgeState.IgState.RECONNECTING
+            ) return@postDelayed
+            val stuckStage = stage
+            generation++
+            handler.removeCallbacks(overlayTick)
+            try {
+                stream?.let {
+                    if (it.isStreaming) it.stopStream()
+                    if (it.isOnPreview) it.stopPreview()
+                    it.release()
+                }
+            } catch (_: Exception) {
+            }
+            stream = null
+            overlayFilter = null
+            endpoint = null
+            CameraOwner.release(CameraOwner.Owner.INSTAGRAM)
+            setState(
+                BridgeState.IgState.ERROR,
+                "Instagram Live no conectó en " +
+                    "${CONNECT_TIMEOUT_MS / 1000} s (quedó en: $stuckStage). " +
+                    "Revisa tu red y que la URL/clave de Live Producer " +
+                    "sean las de la sesión actual, y reintenta"
+            )
+        }, CONNECT_TIMEOUT_MS)
+    }
+
     fun start(
         context: Context,
         profile: IgCredentialStore.Profile,
@@ -109,6 +158,9 @@ object InstagramLiveStreamer : ConnectChecker {
                 )
                 return@post
             }
+            val gen = ++generation
+            armWatchdog(gen)
+            setStage("preparando envío")
             frontCamera = front
             this.useCamera = useCamera
             endpoint = IgCredentialStore.endpoint(profile)
@@ -148,6 +200,14 @@ object InstagramLiveStreamer : ConnectChecker {
                     val bitrate = if (size.width > WIDTH) 3_500_000
                         else BITRATE
                     tried += "${size.width}x${size.height}"
+                    setStage("preparando video ${size.width}x${size.height}" +
+                        if (useCamera) "" else " sin cámara")
+                    // Sin cámara ninguna fuente produce frames: sin
+                    // forceRender el GL no renderiza, el encoder no
+                    // emite y RTMP nunca publica (vista previa negra).
+                    if (!useCamera) {
+                        rtmp.getGlInterface().setForceRender(true, FPS)
+                    }
                     val videoOk = rtmp.prepareVideo(
                         width = size.width,
                         height = size.height,
@@ -162,12 +222,14 @@ object InstagramLiveStreamer : ConnectChecker {
                         continue
                     }
                     stage = "preparar audio silencioso"
+                    setStage(stage)
                     if (!prepareSilentAudio(rtmp)) {
                         lastError = "prepareAudio devolvió false"
                         releaseAttempt()
                         continue
                     }
                     stage = "componer overlay"
+                    setStage(stage)
                     val filter = ImageObjectFilterRender()
                     filter.setImage(drawOverlay())
                     filter.setScale(100f, 100f)
@@ -183,17 +245,18 @@ object InstagramLiveStreamer : ConnectChecker {
                                     " ${size.width}x${size.height})"
                             } else " (sin cámara, solo dashboard)"
                     )
-                    // La vista previa es decorativa: si falla, el envío
-                    // sigue (antes un fallo aquí se reportaba como
-                    // «no se pudo abrir la cámara»).
+                    stage = "iniciar envío RTMPS"
+                    setStage(stage)
+                    rtmp.startStream(endpoint!!)
+                    setStage("esperando conexión con Instagram")
+                    // Vista previa DESPUÉS de startStream y decorativa:
+                    // si falla, el envío sigue.
                     try {
                         previewView?.let { rtmp.startPreview(it) }
                     } catch (e: Exception) {
                         Log.w(TAG, "startPreview falló: " +
                             "${e.javaClass.simpleName}: ${e.message}")
                     }
-                    stage = "iniciar envío RTMPS"
-                    rtmp.startStream(endpoint!!)
                     handler.post(overlayTick)
                     return@post
                 } catch (e: Exception) {
@@ -336,6 +399,7 @@ object InstagramLiveStreamer : ConnectChecker {
 
     /** Detiene el envío y libera cámara/codificador. Idempotente. */
     fun stop() {
+        generation++
         handler.post {
             handler.removeCallbacks(overlayTick)
             try {
@@ -406,13 +470,14 @@ object InstagramLiveStreamer : ConnectChecker {
         // Nunca registrar la URL: lleva la clave.
         handler.post {
             if (BridgeState.igState == BridgeState.IgState.CONNECTING) {
-                setState(BridgeState.IgState.CONNECTING, "Conectando con Instagram…")
+                setStage("conectando con Instagram (RTMPS)")
             }
         }
     }
 
     override fun onConnectionSuccess() {
         handler.post {
+            generation++
             retries = 0
             setState(
                 BridgeState.IgState.SENDING,
@@ -431,7 +496,7 @@ object InstagramLiveStreamer : ConnectChecker {
                 "badname", "invalid stream", "stream key"
             ).any { lower.contains(it) }
             if (authRejected) {
-                // Credenciales rechazadas: parar reintentos y pedir nuevas.
+                generation++
                 stopInternal()
                 setState(
                     BridgeState.IgState.AUTH_ERROR,
@@ -449,6 +514,7 @@ object InstagramLiveStreamer : ConnectChecker {
                 return@post
             }
             retries++
+            armWatchdog(++generation)
             val delayMs = minOf(30_000L, 2_000L shl minOf(retries - 1, 4))
             setState(
                 BridgeState.IgState.RECONNECTING,
@@ -513,6 +579,7 @@ object InstagramLiveStreamer : ConnectChecker {
     }
 
     private fun fail(message: String) {
+        generation++
         stopInternal()
         setState(BridgeState.IgState.ERROR, message)
     }
