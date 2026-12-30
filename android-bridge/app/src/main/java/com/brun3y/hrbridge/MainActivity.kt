@@ -917,9 +917,19 @@ class MainActivity : AppCompatActivity() {
         swIgCamera?.isChecked =
             prefs.getBoolean(BridgeService.KEY_IG_USE_CAMERA, true)
         swIgCamera?.setOnCheckedChangeListener { _, checked ->
+            // commit(): el estado debe estar guardado antes de Enviar.
             prefs.edit()
                 .putBoolean(BridgeService.KEY_IG_USE_CAMERA, checked)
-                .apply()
+                .commit()
+            // Un error viejo de cámara no debe seguir visible tras
+            // cambiar el toggle (parecía que apagado seguía fallando).
+            if (!InstagramLiveStreamer.isActive) {
+                BridgeState.igStatus = null
+                if (BridgeState.igState == BridgeState.IgState.ERROR ||
+                    BridgeState.igState == BridgeState.IgState.AUTH_ERROR) {
+                    BridgeState.igState = BridgeState.IgState.OFF
+                }
+            }
             refresh()
         }
         reloadIgProfiles(selectId = null)
@@ -1038,8 +1048,17 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
+        // Limpiar el estado anterior: si algo falla antes de enviar,
+        // no debe quedar visible el error del intento previo.
+        BridgeState.igStatus = getString(R.string.ig_status_preparing)
+        BridgeState.igState = BridgeState.IgState.CONNECTING
         val intent = Intent(this, BridgeService::class.java)
             .setAction(BridgeService.ACTION_START_IG)
+            // Estado real del switch al pulsar, sin depender de prefs.
+            .putExtra(
+                BridgeService.EXTRA_IG_USE_CAMERA,
+                swIgCamera?.isChecked == true
+            )
         if (savedProfile != null) {
             Toast.makeText(
                 this,
